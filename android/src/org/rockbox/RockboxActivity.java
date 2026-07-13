@@ -46,33 +46,38 @@ public class RockboxActivity extends Activity
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         getWindow().setFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN,
                              WindowManager.LayoutParams.FLAG_FULLSCREEN);
-        checkRockboxFolderAndInit(0);
+        waitForStorageAndInit(0);
         Y2Marker.write(this, "RockboxActivity:onCreate end");
     }
 
-    private void checkRockboxFolderAndInit(final int attempt) {
-        final int MAX_ATTEMPTS = 10; // Wait up to 10 seconds
-        final String ROCKBOX_DIR = "/storage/sdcard0/.rockbox";
-        File rockboxDir = new File(ROCKBOX_DIR);
-        Y2Marker.write(this, "RockboxActivity:checkRockboxFolder attempt=" + attempt
-                + " exists=" + rockboxDir.exists()
-                + " isDirectory=" + rockboxDir.isDirectory()
-                + " canRead=" + rockboxDir.canRead());
-        if (rockboxDir.exists() && rockboxDir.isDirectory() && rockboxDir.canRead()) {
+    private void waitForStorageAndInit(final int attempt) {
+        final int MAX_ATTEMPTS = 20;
+        final String state = Environment.getExternalStorageState();
+        File storageDir = Environment.getExternalStorageDirectory();
+        Y2Marker.write(this, "RockboxActivity:checkExternalStorage attempt=" + attempt
+                + " state=" + state
+                + " path=" + storageDir.getAbsolutePath()
+                + " exists=" + storageDir.exists()
+                + " isDirectory=" + storageDir.isDirectory()
+                + " canRead=" + storageDir.canRead()
+                + " canWrite=" + storageDir.canWrite());
+        if (Environment.MEDIA_MOUNTED.equals(state)
+                && storageDir.exists()
+                && storageDir.isDirectory()
+                && storageDir.canRead()
+                && storageDir.canWrite()) {
             startRockboxService();
         } else if (attempt < MAX_ATTEMPTS - 1) {
-            // Retry after 1 second
             new Handler().postDelayed(new Runnable() {
                 @Override
                 public void run() {
-                    checkRockboxFolderAndInit(attempt + 1);
+                    waitForStorageAndInit(attempt + 1);
                 }
             }, 1000);
         } else {
-            // After 10 seconds show an error but start the service anyway
-            Toast.makeText(this, "Rockbox data folder not found or not accessible!", Toast.LENGTH_LONG).show();
-            Y2Marker.write(this, "RockboxActivity:rockbox folder unavailable, starting anyway");
-            startRockboxService();
+            Toast.makeText(this, "Storage is not ready for Rockbox.", Toast.LENGTH_LONG).show();
+            Y2Marker.write(this, "RockboxActivity:storage unavailable, not starting service");
+            finish();
         }
     }
 

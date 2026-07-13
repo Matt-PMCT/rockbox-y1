@@ -9,7 +9,7 @@ import java.io.PrintWriter;
 import java.io.StringWriter;
 
 public final class Y2Marker {
-    private static final String MARKER_NAME = "y2_rockbox_v13_display_marker.txt";
+    private static final String MARKER_NAME = "y2_rockbox_v14_landscape_marker.txt";
     private static boolean exceptionHandlerInstalled = false;
 
     private Y2Marker() {

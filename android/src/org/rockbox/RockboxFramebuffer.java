@@ -42,8 +42,8 @@ import android.os.Looper;
 public class RockboxFramebuffer extends SurfaceView 
                                  implements SurfaceHolder.Callback
 {
-    private static final int Y2_LCD_WIDTH = 320;
-    private static final int Y2_LCD_HEIGHT = 480;
+    private static final int Y2_LCD_WIDTH = 480;
+    private static final int Y2_LCD_HEIGHT = 360;
 
     private final DisplayMetrics metrics;
     private final ViewConfiguration view_config;
