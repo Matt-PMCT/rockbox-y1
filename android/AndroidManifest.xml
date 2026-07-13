@@ -19,6 +19,18 @@
 			</intent-filter>
 		</activity>		
 
+		<activity android:name=".Y2BootChoiceActivity"
+			android:launchMode="singleTask"
+			android:label="Y2 Boot"
+			android:screenOrientation="landscape"
+			android:configChanges="orientation|keyboardHidden" />
+
+		<activity android:name=".Y2BootSettingsActivity"
+			android:launchMode="singleTask"
+			android:label="Boot Settings"
+			android:screenOrientation="landscape"
+			android:configChanges="orientation|keyboardHidden" />
+
 		<service android:name=".RockboxService">
 			<intent-filter>
 				<action android:name="android.intent.action.MAIN" />
@@ -38,6 +50,20 @@
 			android:exported="false">
 			<intent-filter>
 				<action android:name="android.intent.action.BOOT_COMPLETED" />
+			</intent-filter>
+		</receiver>
+
+		<receiver
+			android:name=".Y2StorageReceiver"
+			android:enabled="true"
+			android:exported="false">
+			<intent-filter>
+				<action android:name="android.intent.action.MEDIA_MOUNTED" />
+				<action android:name="android.intent.action.MEDIA_SCANNER_FINISHED" />
+				<data android:scheme="file" />
+			</intent-filter>
+			<intent-filter>
+				<action android:name="android.intent.action.UMS_DISCONNECTED" />
 			</intent-filter>
 		</receiver>
 

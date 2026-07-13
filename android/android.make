@@ -135,7 +135,7 @@ $(BINLIB_DIR)/$(BINARY): $(BUILDDIR)/$(BINARY)
 	$(call PRINTS,CP $(BINARY))cp $^ $@
 
 $(BINLIB_DIR)/libmisc.so: $(BUILDDIR)/rockbox.zip
-	$(call PRINTS,CP rockbox.zip)cp $^ $@
+	$(call PRINTS,CP rockbox resources)if [ -f "$(BUILDDIR)/rockbox-full.zip" ]; then cp "$(BUILDDIR)/rockbox-full.zip" $@; else cp $^ $@; fi
 
 $(BINLIB_DIR)/lib%.so: $(RBCODEC_BLD)/codecs/%.codec
 	$(call PRINTS,CP $(@F))cp $^ $@

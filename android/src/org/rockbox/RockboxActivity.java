@@ -41,7 +41,9 @@ public class RockboxActivity extends Activity
     public void onCreate(Bundle savedInstanceState) 
     {
         Y2Marker.installUncaughtExceptionHandler();
-        Y2Marker.write(this, "RockboxActivity:onCreate start");
+        Y2BootState.setSelectedFirmware(this, Y2BootState.BOOT_ROCKBOX);
+        Y2Marker.write(this, "RockboxActivity:onCreate start "
+                + Y2BootState.describe(this));
         super.onCreate(savedInstanceState);
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         getWindow().setFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN,
@@ -101,8 +103,10 @@ public class RockboxActivity extends Activity
             @Override
             protected void onReceiveResult(final int resultCode, final Bundle resultData)
             {
-                Y2Marker.write(RockboxActivity.this,
-                        "RockboxActivity:onReceiveResult resultCode=" + resultCode);
+                if (resultCode != RockboxService.RESULT_LIB_LOAD_PROGRESS) {
+                    Y2Marker.write(RockboxActivity.this,
+                            "RockboxActivity:onReceiveResult resultCode=" + resultCode);
+                }
                 RockboxFramebuffer fb;
                 switch (resultCode) {
                     case RockboxService.RESULT_INVOKING_MAIN:
@@ -122,6 +126,13 @@ public class RockboxActivity extends Activity
                         loadingdialog.setIndeterminate(false);
                         loadingdialog.setMax(resultData.getInt("max", 100));
                         loadingdialog.setProgress(resultData.getInt("value", 0));
+                        int max = resultData.getInt("max", 100);
+                        int value = resultData.getInt("value", 0);
+                        if (value == 1 || value == max || value % 100 == 0) {
+                            Y2Marker.write(RockboxActivity.this,
+                                    "RockboxActivity:extract progress value=" + value
+                                    + " max=" + max);
+                        }
                         break;
                     case RockboxService.RESULT_LIB_LOADED:
                         unzip = resultData.getBoolean("unzip");
@@ -162,7 +173,7 @@ public class RockboxActivity extends Activity
     public void onResume()
     {
         super.onResume();
-        Y2Marker.write(this, "RockboxActivity:onResume");
+        Y2Marker.write(this, "RockboxActivity:onResume " + Y2BootState.describe(this));
         setVisible(true);
         setServiceActivity(true);
     }
@@ -174,7 +185,7 @@ public class RockboxActivity extends Activity
     protected void onPause() 
     {
         super.onPause();
-        Y2Marker.write(this, "RockboxActivity:onPause");
+        Y2Marker.write(this, "RockboxActivity:onPause " + Y2BootState.describe(this));
         /* this will cause the framebuffer's Surface to be destroyed, enabling
          * us to disable drawing */
         setVisible(false);
@@ -184,7 +195,7 @@ public class RockboxActivity extends Activity
     protected void onStop() 
     {
         super.onStop();
-        Y2Marker.write(this, "RockboxActivity:onStop");
+        Y2Marker.write(this, "RockboxActivity:onStop " + Y2BootState.describe(this));
         setServiceActivity(false);
     }
     
@@ -192,7 +203,7 @@ public class RockboxActivity extends Activity
     protected void onDestroy() 
     {
         super.onDestroy();
-        Y2Marker.write(this, "RockboxActivity:onDestroy");
+        Y2Marker.write(this, "RockboxActivity:onDestroy " + Y2BootState.describe(this));
         setServiceActivity(false);
     }
 }
