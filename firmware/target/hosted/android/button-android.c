@@ -33,10 +33,6 @@
 #include "android_keyevents.h"
 #include "settings.h"
 
-/* Android keycode definitions for media keys */
-#define KEYCODE_MEDIA_NEXT     22
-#define KEYCODE_MEDIA_PREVIOUS 21
-
 extern volatile long current_tick;
 
 extern JNIEnv *env_ptr;

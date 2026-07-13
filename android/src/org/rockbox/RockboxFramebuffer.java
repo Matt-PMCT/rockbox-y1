@@ -37,7 +37,6 @@ import android.os.Vibrator;
 import android.util.Log;
 import android.os.Handler;
 import android.os.Looper;
-import eu.chainfire.libsuperuser.Shell;
 
 public class RockboxFramebuffer extends SurfaceView 
                                  implements SurfaceHolder.Callback
@@ -160,19 +159,7 @@ public class RockboxFramebuffer extends SurfaceView
             // Only send POWER keyevent if long-press was detected
             if (centerLongPressDetected) {
                 centerLongPressDetected = false;
-                Log.d("RockboxButton", "Sending POWER keyevent as root");
-                new Thread(new Runnable() {
-                    @Override
-                    public void run() {
-                        try {
-                            Shell.SU.run("input keyevent POWER");
-                            screenWasOff = true;
-                            Log.d("RockboxButton", "POWER keyevent sent");
-                        } catch (Exception e) {
-                            Log.e("RockboxButton", "Failed to send POWER keyevent: " + e.getMessage());
-                        }
-                    }
-                }).start();
+                Log.d("RockboxButton", "Center long-press screen toggle disabled for Y2 safe build");
                 return true;
             } 
             else {

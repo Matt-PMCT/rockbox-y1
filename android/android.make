@@ -112,7 +112,7 @@ $(CLASSPATH)/eu/chainfire/libsuperuser/%.class: $(ANDROID_DIR)/src/eu/chainfire/
 
 $(JAR): $(JAVA_SRC) $(R_JAVA)
 	$(call PRINTS,JAVAC $(subst $(ROOTDIR)/,,$?))javac -d $(CLASSPATH) \
-		$(JAVAC_OPTS) -sourcepath $(ANDROID_DIR)/src:$(ANDROID_DIR)/gen $(JAVA_SRC)
+		$(JAVAC_OPTS) -sourcepath $(ANDROID_DIR)/src:$(ANDROID_DIR)/gen $(JAVA_SRC) $(R_JAVA)
 	$(call PRINTS,JAR $(subst $(BUILDDIR)/,,$@))jar cf $(JAR) -C $(CLASSPATH) org -C $(CLASSPATH) eu
 
 jar: $(JAR)

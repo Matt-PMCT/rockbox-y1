@@ -49,7 +49,7 @@ public class RockboxActivity extends Activity
 
     private void checkRockboxFolderAndInit(final int attempt) {
         final int MAX_ATTEMPTS = 10; // Wait up to 10 seconds
-        final String ROCKBOX_DIR = "/sdcard/.rockbox";
+        final String ROCKBOX_DIR = "/storage/sdcard0/.rockbox";
         File rockboxDir = new File(ROCKBOX_DIR);
         if (rockboxDir.exists() && rockboxDir.isDirectory() && rockboxDir.canRead()) {
             startRockboxService();

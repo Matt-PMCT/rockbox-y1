@@ -46,7 +46,6 @@ import android.os.Environment;
 import android.os.IBinder;
 import android.os.ResultReceiver;
 import android.view.KeyEvent;
-import eu.chainfire.libsuperuser.Shell;
 import android.util.Log;
 
 /* This class is used as the main glue between java and c.
@@ -172,10 +171,10 @@ public class RockboxService extends Service
             public void run()
             {
                 final int BUFFER = 8*1024;
-                String rockboxDirPath = "/sdcard/.rockbox";
+                String rockboxDirPath = "/storage/sdcard0/.rockbox";
                 String rockboxCreditsPath = "/data/data/org.rockbox/app_rockbox/rockbox/rocks/viewers";
-                String rockboxSdDirPath = "/sdcard/.rockbox";
-                String sdViewersPath = "/sdcard/.rockbox/rocks/viewers";
+                String rockboxSdDirPath = "/storage/sdcard0/.rockbox";
+                String sdViewersPath = "/storage/sdcard0/.rockbox/rocks/viewers";
 
                 /* Check if credits.rock exists in internal app directory */
                 File internalCreditsFile = new File(rockboxCreditsPath, "credits.rock");
@@ -500,12 +499,7 @@ public class RockboxService extends Service
                     .setPositiveButton("Yes", new DialogInterface.OnClickListener() {
                         @Override
                         public void onClick(DialogInterface dialog, int which) {
-                            // Run shutdown in background thread
-                            new Thread(new Runnable() {
-                                public void run() {
-                                    Shell.SU.run("reboot -p");
-                                }
-                            }).start();
+                            Log.d("RockboxPower", "Root shutdown disabled for Y2 safe build");
                         }
                     })
                     .setNegativeButton("No", null)
@@ -519,8 +513,7 @@ public class RockboxService extends Service
             @Override
             public void run() {
                 try {
-                    Shell.SU.run("date -s " + dateString +" &");
-                    Log.d("RockboxTime", "Date set as root: " + dateString);
+                    Log.d("RockboxTime", "Root time set disabled for Y2 safe build: " + dateString);
                 } catch (Exception e) {
                     Log.e("RockboxTime", "Failed to set date as root: " + e.getMessage());
                 }
