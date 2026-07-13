@@ -26,6 +26,7 @@ import java.nio.ByteBuffer;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.util.DisplayMetrics;
 import android.view.KeyEvent;
@@ -41,9 +42,18 @@ import android.os.Looper;
 public class RockboxFramebuffer extends SurfaceView 
                                  implements SurfaceHolder.Callback
 {
+    private static final int Y2_LCD_WIDTH = 320;
+    private static final int Y2_LCD_HEIGHT = 480;
+
     private final DisplayMetrics metrics;
     private final ViewConfiguration view_config;
+    private final Context markerContext;
     private Bitmap btm;
+    private Rect srcRect;
+    private Rect dstRect;
+    private int surfaceWidth;
+    private int surfaceHeight;
+    private boolean loggedFirstUpdate;
 
     private static final int[] duration_mapping = {
         0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50
@@ -67,8 +77,10 @@ public class RockboxFramebuffer extends SurfaceView
     public RockboxFramebuffer(Context c)
     {
         super(c);
+        markerContext = c;
         metrics = c.getResources().getDisplayMetrics();
         view_config = ViewConfiguration.get(c);
+        getHolder().setFormat(PixelFormat.RGB_565);
         getHolder().addCallback(this);
         /* Needed so we can catch KeyEvents */
         setFocusable(true);
@@ -76,6 +88,11 @@ public class RockboxFramebuffer extends SurfaceView
         setClickable(true);
         /* don't draw until native is ready (2nd stage) */
         setEnabled(false);
+        Y2Marker.write(markerContext,
+                "RockboxFramebuffer:constructed displayMetrics="
+                + metrics.widthPixels + "x" + metrics.heightPixels
+                + " densityDpi=" + metrics.densityDpi
+                + " density=" + metrics.density);
     }
 
     private void update(ByteBuffer framebuffer)
@@ -85,10 +102,21 @@ public class RockboxFramebuffer extends SurfaceView
         if (c == null)
 			return;
 
-        btm.copyPixelsFromBuffer(framebuffer);
-        synchronized (holder)
-        { /* draw */
-            c.drawBitmap(btm, 0.0f, 0.0f, null);
+        try {
+            if (!isReadyForFrame()) {
+                Y2Marker.write(markerContext,
+                        "RockboxFramebuffer:update full skipped before surface ready");
+                holder.unlockCanvasAndPost(c);
+                return;
+            }
+            copyFrame(framebuffer);
+            synchronized (holder)
+            { /* draw */
+                c.drawBitmap(btm, srcRect, dstRect, null);
+            }
+            logFirstUpdate("full");
+        } catch (Throwable t) {
+            Y2Marker.write(markerContext, "RockboxFramebuffer:update full exception", t);
         }
         holder.unlockCanvasAndPost(c);
     }
@@ -101,13 +129,53 @@ public class RockboxFramebuffer extends SurfaceView
         if (c == null)
 			return;
 
-        /* can't copy a partial buffer, but it doesn't make a noticeable difference anyway */
-        btm.copyPixelsFromBuffer(framebuffer);
-        synchronized (holder)
-        {   /* draw */
-            c.drawBitmap(btm, dirty, dirty, null);   
+        try {
+            if (!isReadyForFrame()) {
+                Y2Marker.write(markerContext,
+                        "RockboxFramebuffer:update rect skipped before surface ready");
+                holder.unlockCanvasAndPost(c);
+                return;
+            }
+            /* The Y2 build scales a full native framebuffer into the Android surface.
+             * Partial Android dirty rectangles are unreliable when the native and
+             * surface dimensions differ, so refresh the mapped frame each time.
+             */
+            copyFrame(framebuffer);
+            synchronized (holder)
+            {   /* draw */
+                c.drawBitmap(btm, srcRect, dstRect, null);
+            }
+            logFirstUpdate("rect " + dirty.left + "," + dirty.top + "-"
+                    + dirty.right + "," + dirty.bottom);
+        } catch (Throwable t) {
+            Y2Marker.write(markerContext, "RockboxFramebuffer:update rect exception", t);
         }
         holder.unlockCanvasAndPost(c);
+    }
+
+    private boolean isReadyForFrame()
+    {
+        return btm != null && srcRect != null && dstRect != null;
+    }
+
+    private void copyFrame(ByteBuffer framebuffer)
+    {
+        framebuffer.rewind();
+        btm.copyPixelsFromBuffer(framebuffer);
+    }
+
+    private void logFirstUpdate(String mode)
+    {
+        if (loggedFirstUpdate)
+            return;
+        loggedFirstUpdate = true;
+        Y2Marker.write(markerContext,
+                "RockboxFramebuffer:firstUpdate mode=" + mode
+                + " native=" + Y2_LCD_WIDTH + "x" + Y2_LCD_HEIGHT
+                + " surface=" + surfaceWidth + "x" + surfaceHeight
+                + " bitmap=" + btm.getWidth() + "x" + btm.getHeight()
+                + " dst=" + dstRect.left + "," + dstRect.top
+                + "-" + dstRect.right + "," + dstRect.bottom);
     }
 
     public boolean onTouchEvent(MotionEvent me)
@@ -219,7 +287,35 @@ public class RockboxFramebuffer extends SurfaceView
     }
     public void surfaceChanged(SurfaceHolder holder, int format, int width, int height)
     {
-        btm = Bitmap.createBitmap(width, height, Bitmap.Config.RGB_565);
+        surfaceWidth = width;
+        surfaceHeight = height;
+        btm = Bitmap.createBitmap(Y2_LCD_WIDTH, Y2_LCD_HEIGHT, Bitmap.Config.RGB_565);
+        srcRect = new Rect(0, 0, Y2_LCD_WIDTH, Y2_LCD_HEIGHT);
+        dstRect = buildDestinationRect(width, height);
+        loggedFirstUpdate = false;
+        Y2Marker.write(markerContext,
+                "RockboxFramebuffer:surfaceChanged format=" + format
+                + " surface=" + width + "x" + height
+                + " native=" + Y2_LCD_WIDTH + "x" + Y2_LCD_HEIGHT
+                + " dst=" + dstRect.left + "," + dstRect.top
+                + "-" + dstRect.right + "," + dstRect.bottom);
         setEnabled(true);
+    }
+
+    private Rect buildDestinationRect(int width, int height)
+    {
+        if (width <= 0 || height <= 0)
+            return new Rect(0, 0, Y2_LCD_WIDTH, Y2_LCD_HEIGHT);
+
+        int scaledWidth = width;
+        int scaledHeight = (Y2_LCD_HEIGHT * scaledWidth) / Y2_LCD_WIDTH;
+        if (scaledHeight > height) {
+            scaledHeight = height;
+            scaledWidth = (Y2_LCD_WIDTH * scaledHeight) / Y2_LCD_HEIGHT;
+        }
+
+        int left = (width - scaledWidth) / 2;
+        int top = (height - scaledHeight) / 2;
+        return new Rect(left, top, left + scaledWidth, top + scaledHeight);
     }
 }
