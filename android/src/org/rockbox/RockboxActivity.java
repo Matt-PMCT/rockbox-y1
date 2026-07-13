@@ -40,17 +40,24 @@ public class RockboxActivity extends Activity
     @Override
     public void onCreate(Bundle savedInstanceState) 
     {
+        Y2Marker.installUncaughtExceptionHandler();
+        Y2Marker.write(this, "RockboxActivity:onCreate start");
         super.onCreate(savedInstanceState);
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         getWindow().setFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN,
                              WindowManager.LayoutParams.FLAG_FULLSCREEN);
         checkRockboxFolderAndInit(0);
+        Y2Marker.write(this, "RockboxActivity:onCreate end");
     }
 
     private void checkRockboxFolderAndInit(final int attempt) {
         final int MAX_ATTEMPTS = 10; // Wait up to 10 seconds
         final String ROCKBOX_DIR = "/storage/sdcard0/.rockbox";
         File rockboxDir = new File(ROCKBOX_DIR);
+        Y2Marker.write(this, "RockboxActivity:checkRockboxFolder attempt=" + attempt
+                + " exists=" + rockboxDir.exists()
+                + " isDirectory=" + rockboxDir.isDirectory()
+                + " canRead=" + rockboxDir.canRead());
         if (rockboxDir.exists() && rockboxDir.isDirectory() && rockboxDir.canRead()) {
             startRockboxService();
         } else if (attempt < MAX_ATTEMPTS - 1) {
@@ -64,11 +71,13 @@ public class RockboxActivity extends Activity
         } else {
             // After 10 seconds show an error but start the service anyway
             Toast.makeText(this, "Rockbox data folder not found or not accessible!", Toast.LENGTH_LONG).show();
+            Y2Marker.write(this, "RockboxActivity:rockbox folder unavailable, starting anyway");
             startRockboxService();
         }
     }
 
     private void startRockboxService() {
+        Y2Marker.write(this, "RockboxActivity:startRockboxService");
         Intent intent = new Intent(this, RockboxService.class);
         intent.setAction(Intent.ACTION_MAIN);
         intent.putExtra("callback", new ResultReceiver(new Handler(getMainLooper())) {
@@ -87,14 +96,20 @@ public class RockboxActivity extends Activity
             @Override
             protected void onReceiveResult(final int resultCode, final Bundle resultData)
             {
+                Y2Marker.write(RockboxActivity.this,
+                        "RockboxActivity:onReceiveResult resultCode=" + resultCode);
                 RockboxFramebuffer fb;
                 switch (resultCode) {
                     case RockboxService.RESULT_INVOKING_MAIN:
                         if (loadingdialog != null)
                             loadingdialog.dismiss();
+                        Y2Marker.write(RockboxActivity.this,
+                                "RockboxActivity:creating framebuffer before native main display");
                         fb = new RockboxFramebuffer(RockboxActivity.this);
                         setContentView(fb);
                         fb.requestFocus();
+                        Y2Marker.write(RockboxActivity.this,
+                                "RockboxActivity:framebuffer attached before native main display");
                         break;
                     case RockboxService.RESULT_LIB_LOAD_PROGRESS:
                         if (loadingdialog == null)
@@ -109,9 +124,13 @@ public class RockboxActivity extends Activity
                     case RockboxService.RESULT_SERVICE_RUNNING:
                         if (!unzip) /* defer to RESULT_INVOKING_MAIN */
                         {
+                            Y2Marker.write(RockboxActivity.this,
+                                    "RockboxActivity:creating framebuffer for running service");
                             fb = new RockboxFramebuffer(RockboxActivity.this);
                             setContentView(fb);
                             fb.requestFocus();
+                            Y2Marker.write(RockboxActivity.this,
+                                    "RockboxActivity:framebuffer attached for running service");
                         }
                         setServiceActivity(true);
                         break;
@@ -125,6 +144,7 @@ public class RockboxActivity extends Activity
             }
         });
         startService(intent);
+        Y2Marker.write(this, "RockboxActivity:startService returned");
     }
 
     private void setServiceActivity(boolean set)
@@ -137,6 +157,7 @@ public class RockboxActivity extends Activity
     public void onResume()
     {
         super.onResume();
+        Y2Marker.write(this, "RockboxActivity:onResume");
         setVisible(true);
         setServiceActivity(true);
     }
@@ -148,6 +169,7 @@ public class RockboxActivity extends Activity
     protected void onPause() 
     {
         super.onPause();
+        Y2Marker.write(this, "RockboxActivity:onPause");
         /* this will cause the framebuffer's Surface to be destroyed, enabling
          * us to disable drawing */
         setVisible(false);
@@ -157,6 +179,7 @@ public class RockboxActivity extends Activity
     protected void onStop() 
     {
         super.onStop();
+        Y2Marker.write(this, "RockboxActivity:onStop");
         setServiceActivity(false);
     }
     
@@ -164,6 +187,7 @@ public class RockboxActivity extends Activity
     protected void onDestroy() 
     {
         super.onDestroy();
+        Y2Marker.write(this, "RockboxActivity:onDestroy");
         setServiceActivity(false);
     }
 }

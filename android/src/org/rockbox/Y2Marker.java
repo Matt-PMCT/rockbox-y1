@@ -1,0 +1,95 @@
+package org.rockbox;
+
+import android.content.Context;
+import android.os.Environment;
+import android.os.Process;
+import java.io.File;
+import java.io.FileWriter;
+import java.io.PrintWriter;
+import java.io.StringWriter;
+
+public final class Y2Marker {
+    private static final String MARKER_NAME = "y2_rockbox_v12_launch_marker.txt";
+    private static boolean exceptionHandlerInstalled = false;
+
+    private Y2Marker() {
+    }
+
+    public static synchronized void installUncaughtExceptionHandler() {
+        if (exceptionHandlerInstalled)
+            return;
+
+        final Thread.UncaughtExceptionHandler previous =
+                Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler(new Thread.UncaughtExceptionHandler() {
+            public void uncaughtException(Thread thread, Throwable throwable) {
+                write(null, "UNCAUGHT_EXCEPTION thread=" + thread.getName(), throwable);
+                if (previous != null)
+                    previous.uncaughtException(thread, throwable);
+            }
+        });
+        exceptionHandlerInstalled = true;
+    }
+
+    public static void write(Context context, String event) {
+        write(context, event, null);
+    }
+
+    public static void write(Context context, String event, Throwable throwable) {
+        StringBuilder line = new StringBuilder();
+        line.append(System.currentTimeMillis());
+        line.append(" pid=");
+        line.append(Process.myPid());
+        line.append(" externalState=");
+        line.append(Environment.getExternalStorageState());
+        line.append(" ");
+        line.append(event);
+        line.append("\n");
+
+        if (throwable != null) {
+            StringWriter stack = new StringWriter();
+            throwable.printStackTrace(new PrintWriter(stack));
+            line.append(stack.toString());
+            line.append("\n");
+        }
+
+        writeToKnownLocations(context, line.toString());
+    }
+
+    private static void writeToKnownLocations(Context context, String text) {
+        append(new File("/storage/sdcard0", MARKER_NAME), text);
+        append(new File("/sdcard", MARKER_NAME), text);
+
+        File external = Environment.getExternalStorageDirectory();
+        if (external != null)
+            append(new File(external, MARKER_NAME), text);
+
+        if (context != null) {
+            File externalFiles = context.getExternalFilesDir(null);
+            if (externalFiles != null)
+                append(new File(externalFiles, MARKER_NAME), text);
+
+            append(new File(context.getFilesDir(), MARKER_NAME), text);
+        }
+    }
+
+    private static void append(File file, String text) {
+        FileWriter writer = null;
+        try {
+            File parent = file.getParentFile();
+            if (parent != null && !parent.exists())
+                parent.mkdirs();
+
+            writer = new FileWriter(file, true);
+            writer.write(text);
+        } catch (Throwable ignored) {
+        } finally {
+            if (writer != null) {
+                try {
+                    writer.close();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+    }
+}

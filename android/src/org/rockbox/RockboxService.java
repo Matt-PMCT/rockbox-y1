@@ -75,6 +75,8 @@ public class RockboxService extends Service
     @Override
     public void onCreate()
     {
+        Y2Marker.installUncaughtExceptionHandler();
+        Y2Marker.write(this, "RockboxService:onCreate");
         instance = this;
         mMediaButtonReceiver = new MediaButtonReceiver(this);
         mFgRunner = new RunForegroundManager(this);
@@ -114,6 +116,9 @@ public class RockboxService extends Service
 
     private void doStart(Intent intent)
     {
+        Y2Marker.write(this, "RockboxService:doStart action="
+                + (intent == null ? "null" : intent.getAction())
+                + " rockbox_running=" + rockbox_running);
         Logger.d("Start RockboxService (Intent: " + intent.getAction() + ")");
 
         if (intent.getAction().equals("org.rockbox.ResendTrackUpdateInfo"))
@@ -145,6 +150,7 @@ public class RockboxService extends Service
         /* (Re-)attach the media button receiver, in case it has been lost */
         mMediaButtonReceiver.register();
         putResult(RESULT_SERVICE_RUNNING);
+        Y2Marker.write(this, "RockboxService:RESULT_SERVICE_RUNNING sent");
 
         rockbox_running = true;
     }
@@ -165,11 +171,14 @@ public class RockboxService extends Service
 
     private void startService()
     {
+        Y2Marker.write(this, "RockboxService:startService thread setup");
         final Object lock = new Object();
         Thread rb = new Thread(new Runnable()
         {
             public void run()
             {
+                Y2Marker.installUncaughtExceptionHandler();
+                Y2Marker.write(RockboxService.this, "RockboxService:rockbox thread start");
                 final int BUFFER = 8*1024;
                 String rockboxDirPath = "/storage/sdcard0/.rockbox";
                 String rockboxCreditsPath = "/data/data/org.rockbox/app_rockbox/rockbox/rocks/viewers";
@@ -183,6 +192,8 @@ public class RockboxService extends Service
                 /* If internal credits file doesn't exist and SD viewers directory exists, copy it */
                 if (!internalCreditsFile.exists() && sdViewersDir.exists() && sdViewersDir.isDirectory()) {
                     Logger.d("Internal credits.rock not found, copying viewers from SD card");
+                    Y2Marker.write(RockboxService.this,
+                            "RockboxService:copying viewers from shared storage");
                     copyViewersFolder(sdViewersPath, rockboxCreditsPath);
                 }
 
@@ -191,26 +202,43 @@ public class RockboxService extends Service
                  * because there's no other way to ship files and have access
                  * to them from native code
                  */
-                File libMisc = new File("/data/data/org.rockbox/lib/libmisc.so");
+                File appLibMisc = new File("/data/data/org.rockbox/lib/libmisc.so");
+                File systemLibMisc = new File("/system/lib/libmisc.so");
+                File libMisc = appLibMisc.exists() ? appLibMisc : systemLibMisc;
                 /* use arbitrary file to determine whether extracting is needed */
                 File arbitraryFile = new File(rockboxCreditsPath, "credits.rock");
                 File rockboxInfoFile = new File(rockboxSdDirPath, "rockbox-info.txt");
                 /* unzip newer or doesnt exist */
                 boolean doExtract = !arbitraryFile.exists()
                         || (libMisc.lastModified() > arbitraryFile.lastModified());
+                Y2Marker.write(RockboxService.this,
+                        "RockboxService:pre-load libmiscPath=" + libMisc.getAbsolutePath()
+                        + " appLibmiscExists=" + appLibMisc.exists()
+                        + " systemLibmiscExists=" + systemLibMisc.exists()
+                        + " libmiscExists=" + libMisc.exists()
+                        + " arbitraryFileExists=" + arbitraryFile.exists()
+                        + " rockboxInfoExists=" + rockboxInfoFile.exists()
+                        + " doExtract=" + doExtract);
 
                 /* load library before unzipping which may take a while
                  * but at least tell if unzipping is going to be done before*/
                 synchronized (lock) {
                     Bundle bdata = new Bundle();
                     bdata.putBoolean("unzip", doExtract);
+                    Y2Marker.write(RockboxService.this,
+                            "RockboxService:System.loadLibrary rockbox begin");
                     System.loadLibrary("rockbox");
+                    Y2Marker.write(RockboxService.this,
+                            "RockboxService:System.loadLibrary rockbox success");
                     putResult(RESULT_LIB_LOADED, bdata);
+                    Y2Marker.write(RockboxService.this,
+                            "RockboxService:RESULT_LIB_LOADED sent");
                     lock.notify();
                 }
 
                 if (doExtract)
                 {
+                    Y2Marker.write(RockboxService.this, "RockboxService:extract begin");
                     boolean extractToSd = false;
                     if(rockboxInfoFile.exists()) {
                         extractToSd = true;
@@ -270,8 +298,11 @@ public class RockboxService extends Service
                            putResult(RESULT_LIB_LOAD_PROGRESS, progressData);
                         }
                         arbitraryFile.setLastModified(libMisc.lastModified());
+                        Y2Marker.write(RockboxService.this, "RockboxService:extract complete");
                     } catch(Exception e) {
                         Logger.d("Exception when unzipping", e);
+                        Y2Marker.write(RockboxService.this,
+                                "RockboxService:extract exception", e);
                         Bundle bundle = new Bundle();
                         e.printStackTrace();
                         bundle.putString("error", getString(R.string.error_extraction));
@@ -282,6 +313,9 @@ public class RockboxService extends Service
                 /* Generate default config if none exists yet */
                 File rockboxConfig = new File(Environment.getExternalStorageDirectory(), ".rockbox/config.cfg");
                 if (!rockboxConfig.exists()) {
+                    Y2Marker.write(RockboxService.this,
+                            "RockboxService:writing default config path="
+                            + rockboxConfig.getAbsolutePath());
                     File rbDir = new File(rockboxConfig.getParent());
                     if (!rbDir.exists())
                         rbDir.mkdirs();
@@ -316,15 +350,22 @@ public class RockboxService extends Service
                         strm.close();
                     } catch(Exception e) {
                         Logger.d("Exception when writing default config", e);
+                        Y2Marker.write(RockboxService.this,
+                                "RockboxService:default config exception", e);
                     }
                 }
 
                 /* Start native code */
+                Y2Marker.write(RockboxService.this,
+                        "RockboxService:RESULT_INVOKING_MAIN before native main");
                 putResult(RESULT_INVOKING_MAIN);
 
+                Y2Marker.write(RockboxService.this, "RockboxService:native main begin");
                 main();
+                Y2Marker.write(RockboxService.this, "RockboxService:native main returned");
 
                 putResult(RESULT_ROCKBOX_EXIT);
+                Y2Marker.write(RockboxService.this, "RockboxService:RESULT_ROCKBOX_EXIT sent");
 
                 Logger.d("Stop service: main() returned");
                 stopSelf(); /* service is of no use anymore */
@@ -334,6 +375,7 @@ public class RockboxService extends Service
         /* wait at least until the library is loaded */
         synchronized (lock)
         {
+            Y2Marker.write(this, "RockboxService:starting rockbox thread");
             rb.start();
             while(true)
             {
@@ -344,6 +386,7 @@ public class RockboxService extends Service
                 }
                 break;
             }
+            Y2Marker.write(this, "RockboxService:library load wait complete");
         }
     }
 
@@ -369,6 +412,7 @@ public class RockboxService extends Service
     public void onDestroy()
     {
         super.onDestroy();
+        Y2Marker.write(this, "RockboxService:onDestroy");
         /* Don't unregister so we can receive them (and startup the service)
          * after idle power-off. Hopefully it's OK if mMediaButtonReceiver is
          * garbage collected.
