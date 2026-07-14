@@ -7,9 +7,10 @@ import java.io.File;
 import java.io.FileWriter;
 import java.io.PrintWriter;
 import java.io.StringWriter;
+import java.util.HashSet;
 
 public final class Y2Marker {
-    private static final String MARKER_NAME = "y2_rockbox_v16_iclassic_sticky_marker.txt";
+    private static final String MARKER_NAME = "y2_rockbox_v19_stability_marker.txt";
     private static boolean exceptionHandlerInstalled = false;
 
     private Y2Marker() {
@@ -57,20 +58,36 @@ public final class Y2Marker {
     }
 
     private static void writeToKnownLocations(Context context, String text) {
-        append(new File("/storage/sdcard0", MARKER_NAME), text);
-        append(new File("/sdcard", MARKER_NAME), text);
+        HashSet<String> written = new HashSet<String>();
+        appendOnce(written, new File("/storage/sdcard0", MARKER_NAME), text);
+        appendOnce(written, new File("/sdcard", MARKER_NAME), text);
 
         File external = Environment.getExternalStorageDirectory();
         if (external != null)
-            append(new File(external, MARKER_NAME), text);
+            appendOnce(written, new File(external, MARKER_NAME), text);
 
         if (context != null) {
             File externalFiles = context.getExternalFilesDir(null);
             if (externalFiles != null)
-                append(new File(externalFiles, MARKER_NAME), text);
+                appendOnce(written, new File(externalFiles, MARKER_NAME), text);
 
-            append(new File(context.getFilesDir(), MARKER_NAME), text);
+            appendOnce(written, new File(context.getFilesDir(), MARKER_NAME), text);
         }
+    }
+
+    private static void appendOnce(HashSet<String> written, File file, String text) {
+        try {
+            String key = file.getCanonicalPath();
+            if (written.contains(key))
+                return;
+            written.add(key);
+        } catch (Throwable ignored) {
+            String key = file.getAbsolutePath();
+            if (written.contains(key))
+                return;
+            written.add(key);
+        }
+        append(file, text);
     }
 
     private static void append(File file, String text) {

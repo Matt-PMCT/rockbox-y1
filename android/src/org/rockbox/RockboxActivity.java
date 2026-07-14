@@ -48,6 +48,8 @@ public class RockboxActivity extends Activity
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         getWindow().setFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN,
                              WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
+                | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON);
         waitForStorageAndInit(0);
         Y2Marker.write(this, "RockboxActivity:onCreate end");
     }
@@ -174,6 +176,8 @@ public class RockboxActivity extends Activity
     {
         super.onResume();
         Y2Marker.write(this, "RockboxActivity:onResume " + Y2BootState.describe(this));
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
+                | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON);
         setVisible(true);
         setServiceActivity(true);
     }

@@ -78,8 +78,9 @@ public class Y2BootChoiceActivity extends Activity {
         if (decided)
             return;
         decided = true;
-        Y2BootState.setSelectedFirmware(this, Y2BootState.BOOT_ROCKBOX);
-        Y2Marker.write(this, "Y2BootChoiceActivity:launchRockbox reason=" + reason);
+        Y2BootState.chooseDefaultFirmware(this, Y2BootState.BOOT_ROCKBOX);
+        Y2Marker.write(this, "Y2BootChoiceActivity:launchRockbox reason=" + reason
+                + " " + Y2BootState.describe(this));
         Intent activity = new Intent(this, RockboxActivity.class);
         activity.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         startActivity(activity);
@@ -90,8 +91,9 @@ public class Y2BootChoiceActivity extends Activity {
         if (decided)
             return;
         decided = true;
-        Y2BootState.setSelectedFirmware(this, Y2BootState.BOOT_STOCK);
-        Y2Marker.write(this, "Y2BootChoiceActivity:chooseStock reason=" + reason);
+        Y2BootState.chooseDefaultFirmware(this, Y2BootState.BOOT_STOCK);
+        Y2Marker.write(this, "Y2BootChoiceActivity:chooseStock reason=" + reason
+                + " " + Y2BootState.describe(this));
         finish();
     }
 

@@ -9,12 +9,10 @@ import android.view.WindowManager;
 
 public class Y2BootSettingsActivity extends Activity {
     private static final String[] LABELS = {
-        "Ask every boot",
         "Boot Rockbox by default",
         "Boot Stock by default"
     };
     private static final String[] VALUES = {
-        Y2BootState.BOOT_ASK,
         Y2BootState.BOOT_ROCKBOX,
         Y2BootState.BOOT_STOCK
     };

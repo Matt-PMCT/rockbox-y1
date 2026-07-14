@@ -11,8 +11,9 @@ public class Y2BootReceiver extends BroadcastReceiver {
         Y2Marker.write(context, "Y2BootReceiver:onReceive action="
                 + (intent == null ? "null" : intent.getAction()));
         if (intent != null && Intent.ACTION_BOOT_COMPLETED.equals(intent.getAction())) {
-            Y2BootState.resetSession(context);
-            Y2Marker.write(context, "Y2BootReceiver:resetSession "
+            Y2BootState.noteBoot(context);
+            Y2BootState.migrateV17Selection(context);
+            Y2Marker.write(context, "Y2BootReceiver:noteBoot "
                     + Y2BootState.describe(context));
             Intent service = new Intent(context, Y2BootLaunchService.class);
             service.setAction(Y2BootLaunchService.ACTION_BOOT_COMPLETED);
