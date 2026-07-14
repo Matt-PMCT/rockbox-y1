@@ -8,6 +8,9 @@ public final class Y2BootState {
     public static final String BOOT_ASK = "ask";
     public static final String BOOT_ROCKBOX = "rockbox";
     public static final String BOOT_STOCK = "stock";
+    public static final String BOOT_SETTINGS = "settings";
+    public static final String BOOT_NONE = "none";
+    public static final String BOOT_DEFAULT = "default";
     public static final String SELECT_UNSET = "unset";
 
     private static final String PREFS = "y2_boot_state";
@@ -15,6 +18,23 @@ public final class Y2BootState {
     private static final String KEY_SELECTED_FIRMWARE = "selected_firmware";
     private static final String KEY_BOOT_ELAPSED_MS = "boot_elapsed_ms";
     private static final String KEY_FIRST_CHOICE_MADE = "first_choice_made";
+    private static final String KEY_NO_BUTTON_ACTION = "no_button_action";
+    private static final String KEY_MENU_ACTION = "menu_action";
+    private static final String KEY_CENTER_ACTION = "center_action";
+    private static final String KEY_LEFT_ACTION = "left_action";
+    private static final String KEY_RIGHT_ACTION = "right_action";
+    private static final String KEY_PLAY_ACTION = "play_action";
+    private static final String KEY_BOOT_KEY_CAPTURE_ACTIVE = "boot_key_capture_active";
+    private static final String KEY_BOOT_SETTINGS_ACTIVE = "boot_settings_active";
+    private static final String KEY_ROCKBOX_LAUNCH_ALLOWED = "rockbox_launch_allowed";
+    private static final String KEY_ROCKBOX_LAUNCH_REASON = "rockbox_launch_reason";
+    private static final String KEY_STOCK_LOCKOUT_UNTIL_MS = "stock_lockout_until_ms";
+    private static final String KEY_SELECTED_ROUTE = "selected_route";
+    private static final String KEY_DETECTED_BUTTON = "detected_button";
+    private static final String KEY_RESOLVED_ACTION = "resolved_action";
+    private static final String KEY_SETTINGS_VERSION = "settings_version";
+    private static final String KEY_USB_STORAGE_GRACE_UNTIL_MS = "usb_storage_grace_until_ms";
+    private static final long USB_STORAGE_GRACE_MS = 120000L;
 
     private Y2BootState() {
     }
@@ -23,12 +43,26 @@ public final class Y2BootState {
         prefs(context).edit()
                 .putString(KEY_SELECTED_FIRMWARE, SELECT_UNSET)
                 .putLong(KEY_BOOT_ELAPSED_MS, SystemClock.elapsedRealtime())
+                .putBoolean(KEY_BOOT_KEY_CAPTURE_ACTIVE, false)
+                .putBoolean(KEY_BOOT_SETTINGS_ACTIVE, false)
+                .putBoolean(KEY_ROCKBOX_LAUNCH_ALLOWED, false)
+                .putString(KEY_SELECTED_ROUTE, SELECT_UNSET)
+                .putString(KEY_DETECTED_BUTTON, "unknown")
+                .putString(KEY_RESOLVED_ACTION, SELECT_UNSET)
+                .putString(KEY_ROCKBOX_LAUNCH_REASON, "reset-session")
                 .commit();
     }
 
     public static void noteBoot(Context context) {
         prefs(context).edit()
                 .putLong(KEY_BOOT_ELAPSED_MS, SystemClock.elapsedRealtime())
+                .putBoolean(KEY_BOOT_KEY_CAPTURE_ACTIVE, false)
+                .putBoolean(KEY_BOOT_SETTINGS_ACTIVE, false)
+                .putBoolean(KEY_ROCKBOX_LAUNCH_ALLOWED, false)
+                .putString(KEY_SELECTED_ROUTE, SELECT_UNSET)
+                .putString(KEY_DETECTED_BUTTON, "unknown")
+                .putString(KEY_RESOLVED_ACTION, SELECT_UNSET)
+                .putString(KEY_ROCKBOX_LAUNCH_REASON, "boot-start")
                 .commit();
     }
 
@@ -46,9 +80,11 @@ public final class Y2BootState {
     }
 
     public static void setSelectedFirmware(Context context, String firmware) {
-        prefs(context).edit()
-                .putString(KEY_SELECTED_FIRMWARE, normalizeSelected(firmware))
-                .commit();
+        String normalized = normalizeSelected(firmware);
+        SharedPreferences.Editor editor = prefs(context).edit()
+                .putString(KEY_SELECTED_FIRMWARE, normalized);
+        applyLaunchPolicy(editor, normalized, "set-selected");
+        editor.commit();
     }
 
     public static void chooseDefaultFirmware(Context context, String firmware) {
@@ -58,7 +94,56 @@ public final class Y2BootState {
                 .putBoolean(KEY_FIRST_CHOICE_MADE, true);
         if (BOOT_ROCKBOX.equals(normalized) || BOOT_STOCK.equals(normalized))
             editor.putString(KEY_DEFAULT_BOOT, normalized);
+        applyLaunchPolicy(editor, normalized, "choose-default");
         editor.commit();
+    }
+
+    public static void prepareRockboxLaunch(Context context, String reason) {
+        prefs(context).edit()
+                .putString(KEY_SELECTED_FIRMWARE, BOOT_ROCKBOX)
+                .putString(KEY_SELECTED_ROUTE, BOOT_ROCKBOX)
+                .putString(KEY_RESOLVED_ACTION, BOOT_ROCKBOX)
+                .putBoolean(KEY_ROCKBOX_LAUNCH_ALLOWED, true)
+                .putString(KEY_ROCKBOX_LAUNCH_REASON, reason)
+                .putLong(KEY_STOCK_LOCKOUT_UNTIL_MS, 0L)
+                .commit();
+        Y2Marker.write(context, "BootState:prepareRockboxLaunch reason=" + reason
+                + " " + describe(context));
+    }
+
+    public static boolean canLaunchRockbox(Context context, String reason) {
+        SharedPreferences p = prefs(context);
+        String selected = normalizeSelected(p.getString(KEY_SELECTED_FIRMWARE, SELECT_UNSET));
+        boolean allowed = p.getBoolean(KEY_ROCKBOX_LAUNCH_ALLOWED, false);
+        long now = SystemClock.elapsedRealtime();
+        long lockoutUntil = p.getLong(KEY_STOCK_LOCKOUT_UNTIL_MS, 0L);
+        String route = normalizeSelected(p.getString(KEY_SELECTED_ROUTE, selected));
+        boolean result = BOOT_ROCKBOX.equals(selected)
+                && BOOT_ROCKBOX.equals(route)
+                && allowed
+                && now >= lockoutUntil;
+        Y2Marker.write(context, "RockboxLaunchGuard: "
+                + (result ? "allow" : "deny")
+                + " reason=" + reason
+                + " selectedFirmware=" + selected
+                + " selectedRoute=" + route
+                + " rockboxLaunchAllowed=" + allowed
+                + " stockLockoutUntilMs=" + lockoutUntil
+                + " nowMs=" + now
+                + " launchReason=" + p.getString(KEY_ROCKBOX_LAUNCH_REASON, ""));
+        return result;
+    }
+
+    public static void blockRockboxLaunch(Context context, String selected, String reason) {
+        String normalized = normalizeSelected(selected);
+        SharedPreferences.Editor editor = prefs(context).edit()
+                .putString(KEY_SELECTED_FIRMWARE, normalized)
+                .putString(KEY_SELECTED_ROUTE, normalized)
+                .putString(KEY_RESOLVED_ACTION, normalized);
+        applyLaunchPolicy(editor, normalized, reason);
+        editor.commit();
+        Y2Marker.write(context, "BootState:blockRockboxLaunch reason=" + reason
+                + " " + describe(context));
     }
 
     public static String getSelectedFirmware(Context context) {
@@ -75,11 +160,192 @@ public final class Y2BootState {
 
     public static void setDefaultBoot(Context context, String boot) {
         String normalized = normalizeDefault(boot);
-        prefs(context).edit()
+        SharedPreferences.Editor editor = prefs(context).edit()
                 .putString(KEY_DEFAULT_BOOT, normalized)
+                .putString(KEY_NO_BUTTON_ACTION, defaultActionForBoot(normalized))
                 .putString(KEY_SELECTED_FIRMWARE, normalized)
+                .putBoolean(KEY_FIRST_CHOICE_MADE, true);
+        applyLaunchPolicy(editor, normalized, "set-default");
+        editor.commit();
+    }
+
+    public static void ensureV25Defaults(Context context) {
+        SharedPreferences p = prefs(context);
+        SharedPreferences.Editor editor = p.edit();
+        boolean changed = false;
+        int settingsVersion = p.getInt(KEY_SETTINGS_VERSION, 0);
+        if (settingsVersion < 25) {
+            editor.putInt(KEY_SETTINGS_VERSION, 25)
+                    .putString(KEY_DEFAULT_BOOT, BOOT_ROCKBOX)
+                    .putString(KEY_SELECTED_FIRMWARE, SELECT_UNSET)
+                    .putBoolean(KEY_FIRST_CHOICE_MADE, true)
+                    .putString(KEY_NO_BUTTON_ACTION, BOOT_ROCKBOX)
+                    .putString(KEY_MENU_ACTION, BOOT_STOCK)
+                    .putString(KEY_CENTER_ACTION, BOOT_SETTINGS)
+                    .putString(KEY_LEFT_ACTION, BOOT_DEFAULT)
+                    .putString(KEY_RIGHT_ACTION, BOOT_DEFAULT)
+                    .putString(KEY_PLAY_ACTION, BOOT_DEFAULT)
+                    .putString(KEY_SELECTED_ROUTE, SELECT_UNSET)
+                    .putString(KEY_DETECTED_BUTTON, "unknown")
+                    .putString(KEY_RESOLVED_ACTION, SELECT_UNSET)
+                    .putBoolean(KEY_ROCKBOX_LAUNCH_ALLOWED, false)
+                    .putLong(KEY_STOCK_LOCKOUT_UNTIL_MS, 0L)
+                    .putLong(KEY_USB_STORAGE_GRACE_UNTIL_MS, 0L);
+            changed = true;
+        }
+        if (!p.contains(KEY_NO_BUTTON_ACTION)) {
+            editor.putString(KEY_NO_BUTTON_ACTION, BOOT_ROCKBOX);
+            changed = true;
+        }
+        if (!p.contains(KEY_MENU_ACTION)) {
+            editor.putString(KEY_MENU_ACTION, BOOT_STOCK);
+            changed = true;
+        }
+        if (!p.contains(KEY_CENTER_ACTION)) {
+            editor.putString(KEY_CENTER_ACTION, BOOT_SETTINGS);
+            changed = true;
+        }
+        if (!p.contains(KEY_LEFT_ACTION)) {
+            editor.putString(KEY_LEFT_ACTION, BOOT_DEFAULT);
+            changed = true;
+        }
+        if (!p.contains(KEY_RIGHT_ACTION)) {
+            editor.putString(KEY_RIGHT_ACTION, BOOT_DEFAULT);
+            changed = true;
+        }
+        if (!p.contains(KEY_PLAY_ACTION)) {
+            editor.putString(KEY_PLAY_ACTION, BOOT_DEFAULT);
+            changed = true;
+        }
+        if (BOOT_NONE.equals(p.getString(KEY_LEFT_ACTION, BOOT_DEFAULT))) {
+            editor.putString(KEY_LEFT_ACTION, BOOT_DEFAULT);
+            changed = true;
+        }
+        if (BOOT_NONE.equals(p.getString(KEY_RIGHT_ACTION, BOOT_DEFAULT))) {
+            editor.putString(KEY_RIGHT_ACTION, BOOT_DEFAULT);
+            changed = true;
+        }
+        if (BOOT_NONE.equals(p.getString(KEY_PLAY_ACTION, BOOT_DEFAULT))) {
+            editor.putString(KEY_PLAY_ACTION, BOOT_DEFAULT);
+            changed = true;
+        }
+        if (changed)
+            editor.commit();
+    }
+
+    public static void ensureV24Defaults(Context context) {
+        ensureV25Defaults(context);
+    }
+
+    public static void ensureV23Defaults(Context context) {
+        ensureV24Defaults(context);
+    }
+
+    public static void ensureV22Defaults(Context context) {
+        ensureV24Defaults(context);
+    }
+
+    public static void ensureV21Defaults(Context context) {
+        ensureV24Defaults(context);
+    }
+
+    public static String getNoButtonAction(Context context) {
+        ensureV25Defaults(context);
+        return normalizeAction(prefs(context).getString(KEY_NO_BUTTON_ACTION, BOOT_ROCKBOX), false);
+    }
+
+    public static String getMenuAction(Context context) {
+        ensureV25Defaults(context);
+        return normalizeAction(prefs(context).getString(KEY_MENU_ACTION, BOOT_STOCK), true);
+    }
+
+    public static String getCenterAction(Context context) {
+        ensureV25Defaults(context);
+        return normalizeAction(prefs(context).getString(KEY_CENTER_ACTION, BOOT_SETTINGS), true);
+    }
+
+    public static String getLeftAction(Context context) {
+        ensureV25Defaults(context);
+        return normalizeAction(prefs(context).getString(KEY_LEFT_ACTION, BOOT_DEFAULT), true);
+    }
+
+    public static String getRightAction(Context context) {
+        ensureV25Defaults(context);
+        return normalizeAction(prefs(context).getString(KEY_RIGHT_ACTION, BOOT_DEFAULT), true);
+    }
+
+    public static String getPlayAction(Context context) {
+        ensureV25Defaults(context);
+        return normalizeAction(prefs(context).getString(KEY_PLAY_ACTION, BOOT_DEFAULT), true);
+    }
+
+    public static void setBootActions(Context context, String noButton, String menu,
+            String center, String left, String right, String play) {
+        prefs(context).edit()
+                .putString(KEY_NO_BUTTON_ACTION, normalizeAction(noButton, false))
+                .putString(KEY_MENU_ACTION, normalizeAction(menu, true))
+                .putString(KEY_CENTER_ACTION, normalizeAction(center, true))
+                .putString(KEY_LEFT_ACTION, normalizeAction(left, true))
+                .putString(KEY_RIGHT_ACTION, normalizeAction(right, true))
+                .putString(KEY_PLAY_ACTION, normalizeAction(play, true))
+                .putString(KEY_DEFAULT_BOOT, defaultBootForAction(normalizeAction(noButton, false),
+                        getDefaultBoot(context)))
                 .putBoolean(KEY_FIRST_CHOICE_MADE, true)
                 .commit();
+    }
+
+    public static String resolveAction(Context context, String action) {
+        String normalized = normalizeAction(action, true);
+        if (BOOT_DEFAULT.equals(normalized))
+            return getNoButtonAction(context);
+        return normalized;
+    }
+
+    public static void noteResolvedAction(Context context, String button, String action,
+            String resolved, String reason) {
+        prefs(context).edit()
+                .putString(KEY_DETECTED_BUTTON, button)
+                .putString(KEY_RESOLVED_ACTION, resolved)
+                .commit();
+        Y2Marker.write(context, "BootAction:detectedButton=" + button
+                + " action=" + action
+                + " resolvedAction=" + resolved
+                + " reason=" + reason
+                + " " + describe(context));
+    }
+
+    public static void setBootKeyCaptureActive(Context context, boolean active) {
+        prefs(context).edit()
+                .putBoolean(KEY_BOOT_KEY_CAPTURE_ACTIVE, active)
+                .commit();
+    }
+
+    public static boolean isBootKeyCaptureActive(Context context) {
+        return prefs(context).getBoolean(KEY_BOOT_KEY_CAPTURE_ACTIVE, false);
+    }
+
+    public static void setBootSettingsActive(Context context, boolean active) {
+        prefs(context).edit()
+                .putBoolean(KEY_BOOT_SETTINGS_ACTIVE, active)
+                .commit();
+    }
+
+    public static boolean isBootSettingsActive(Context context) {
+        return prefs(context).getBoolean(KEY_BOOT_SETTINGS_ACTIVE, false);
+    }
+
+    public static void noteUsbStorageWindow(Context context, String reason) {
+        long until = SystemClock.elapsedRealtime() + USB_STORAGE_GRACE_MS;
+        prefs(context).edit()
+                .putLong(KEY_USB_STORAGE_GRACE_UNTIL_MS, until)
+                .commit();
+        Y2Marker.write(context, "BootState:usbStorageWindow reason=" + reason
+                + " untilMs=" + until + " " + describe(context));
+    }
+
+    public static boolean isUsbStorageWindowActive(Context context) {
+        return SystemClock.elapsedRealtime()
+                < prefs(context).getLong(KEY_USB_STORAGE_GRACE_UNTIL_MS, 0L);
     }
 
     public static boolean hasFirstChoice(Context context) {
@@ -89,7 +355,23 @@ public final class Y2BootState {
     public static String describe(Context context) {
         return "default=" + getDefaultBoot(context)
                 + " selected=" + getSelectedFirmware(context)
+                + " route=" + prefs(context).getString(KEY_SELECTED_ROUTE, SELECT_UNSET)
+                + " detectedButton=" + prefs(context).getString(KEY_DETECTED_BUTTON, "unknown")
+                + " resolvedAction=" + prefs(context).getString(KEY_RESOLVED_ACTION, SELECT_UNSET)
                 + " firstChoice=" + hasFirstChoice(context)
+                + " noButton=" + getNoButtonAction(context)
+                + " menu=" + getMenuAction(context)
+                + " center=" + getCenterAction(context)
+                + " left=" + getLeftAction(context)
+                + " right=" + getRightAction(context)
+                + " play=" + getPlayAction(context)
+                + " bootKeyCaptureActive=" + isBootKeyCaptureActive(context)
+                + " bootSettingsActive=" + isBootSettingsActive(context)
+                + " usbStorageWindowActive=" + isUsbStorageWindowActive(context)
+                + " rockboxLaunchAllowed="
+                + prefs(context).getBoolean(KEY_ROCKBOX_LAUNCH_ALLOWED, false)
+                + " stockLockoutUntilMs="
+                + prefs(context).getLong(KEY_STOCK_LOCKOUT_UNTIL_MS, 0L)
                 + " bootElapsedMs=" + prefs(context).getLong(KEY_BOOT_ELAPSED_MS, 0L);
     }
 
@@ -104,8 +386,54 @@ public final class Y2BootState {
     }
 
     private static String normalizeSelected(String value) {
-        if (BOOT_ROCKBOX.equals(value) || BOOT_STOCK.equals(value))
+        if (BOOT_ROCKBOX.equals(value) || BOOT_STOCK.equals(value)
+                || BOOT_SETTINGS.equals(value) || BOOT_NONE.equals(value))
             return value;
         return SELECT_UNSET;
+    }
+
+    private static String normalizeAction(String value, boolean allowNone) {
+        if (BOOT_ROCKBOX.equals(value) || BOOT_STOCK.equals(value)
+                || BOOT_SETTINGS.equals(value))
+            return value;
+        if (allowNone && (BOOT_DEFAULT.equals(value) || BOOT_NONE.equals(value)))
+            return BOOT_DEFAULT;
+        return allowNone ? BOOT_DEFAULT : BOOT_ROCKBOX;
+    }
+
+    private static String defaultActionForBoot(String boot) {
+        if (BOOT_STOCK.equals(boot))
+            return BOOT_STOCK;
+        return BOOT_ROCKBOX;
+    }
+
+    private static String defaultBootForAction(String action, String previousDefault) {
+        if (BOOT_STOCK.equals(action))
+            return BOOT_STOCK;
+        if (BOOT_ROCKBOX.equals(action))
+            return BOOT_ROCKBOX;
+        if (BOOT_STOCK.equals(previousDefault) || BOOT_ROCKBOX.equals(previousDefault))
+            return previousDefault;
+        return BOOT_ROCKBOX;
+    }
+
+    private static void applyLaunchPolicy(SharedPreferences.Editor editor,
+            String selected, String reason) {
+        if (BOOT_ROCKBOX.equals(selected)) {
+            editor.putBoolean(KEY_ROCKBOX_LAUNCH_ALLOWED, true)
+                    .putString(KEY_ROCKBOX_LAUNCH_REASON, reason)
+                    .putString(KEY_SELECTED_ROUTE, BOOT_ROCKBOX)
+                    .putString(KEY_RESOLVED_ACTION, BOOT_ROCKBOX)
+                    .putLong(KEY_STOCK_LOCKOUT_UNTIL_MS, 0L);
+            return;
+        }
+
+        editor.putBoolean(KEY_ROCKBOX_LAUNCH_ALLOWED, false)
+                .putString(KEY_ROCKBOX_LAUNCH_REASON, reason)
+                .putString(KEY_SELECTED_ROUTE, selected)
+                .putString(KEY_RESOLVED_ACTION, selected);
+        if (BOOT_STOCK.equals(selected)) {
+            editor.putLong(KEY_STOCK_LOCKOUT_UNTIL_MS, Long.MAX_VALUE);
+        }
     }
 }

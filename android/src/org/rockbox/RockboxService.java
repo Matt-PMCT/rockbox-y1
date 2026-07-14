@@ -56,9 +56,19 @@ import android.util.Log;
 
 public class RockboxService extends Service
 {
-    private static final String Y2_CONFIG_VERSION = "19";
-    private static final String Y2_RESOURCE_VERSION = "19";
+    private static final String Y2_CONFIG_VERSION = "25";
+    private static final String Y2_RESOURCE_VERSION = "22";
     private static final String Y2_RESOURCE_MARKER = "y2_resource_version.txt";
+    private static final String[] Y2_REQUIRED_RESOURCE_FILES = {
+        "themes/iClassic-MOD.cfg",
+        "wps/iClassic-MOD.wps",
+        "themes/iClassic.cfg",
+        "themes/PodOne.cfg",
+        "wps/PodOne.wps",
+        "themes/SNAZZ3.cfg",
+        "wps/SNAZZ3.wps",
+        "rocks/demos/pictureflow.rock"
+    };
 
     /* this Service is really a singleton class - well almost. */
     private static RockboxService instance = null;
@@ -125,6 +135,12 @@ public class RockboxService extends Service
         Y2Marker.write(this, "RockboxService:doStart action="
                 + (intent == null ? "null" : intent.getAction())
                 + " rockbox_running=" + rockbox_running);
+        if (!Y2BootState.canLaunchRockbox(this, "RockboxService:doStart")) {
+            Y2Marker.write(this, "RockboxService:deny start by launch guard "
+                    + Y2BootState.describe(this));
+            stopSelf();
+            return;
+        }
         Logger.d("Start RockboxService (Intent: " + intent.getAction() + ")");
 
         if (intent.getAction().equals("org.rockbox.ResendTrackUpdateInfo"))
@@ -211,25 +227,25 @@ public class RockboxService extends Service
                 File appLibMisc = new File("/data/data/org.rockbox/lib/libmisc.so");
                 File systemLibMisc = new File("/system/lib/libmisc.so");
                 File libMisc = appLibMisc.exists() ? appLibMisc : systemLibMisc;
-                /* use arbitrary file to determine whether extracting is needed */
-                File arbitraryFile = new File(rockboxCreditsPath, "credits.rock");
                 File rockboxInfoFile = new File(rockboxSdDirPath, "rockbox-info.txt");
                 File resourceMarkerFile = new File(rockboxSdDirPath, Y2_RESOURCE_MARKER);
                 boolean resourcesCurrent =
                         Y2_RESOURCE_VERSION.equals(readFirstLine(resourceMarkerFile));
-                /* unzip newer or doesnt exist */
-                boolean doExtract = !resourcesCurrent
-                        || !arbitraryFile.exists()
-                        || (libMisc.lastModified() > arbitraryFile.lastModified());
+                boolean requiredResourcesPresent = requiredResourcesPresent(new File(rockboxSdDirPath));
+                boolean doExtract = !resourcesCurrent || !requiredResourcesPresent;
                 Y2Marker.write(RockboxService.this,
-                        "RockboxService:pre-load libmiscPath=" + libMisc.getAbsolutePath()
+                        "ResourceCheck: decision=" + (doExtract ? "extract" : "skip")
+                        + " reason=" + resourceDecisionReason(resourcesCurrent, requiredResourcesPresent)
+                        + " markerVersion=" + readFirstLine(resourceMarkerFile)
+                        + " targetVersion=" + Y2_RESOURCE_VERSION
+                        + " libmiscPath=" + libMisc.getAbsolutePath()
                         + " appLibmiscExists=" + appLibMisc.exists()
                         + " systemLibmiscExists=" + systemLibMisc.exists()
                         + " libmiscExists=" + libMisc.exists()
-                        + " arbitraryFileExists=" + arbitraryFile.exists()
                         + " rockboxInfoExists=" + rockboxInfoFile.exists()
                         + " resourceMarkerExists=" + resourceMarkerFile.exists()
                         + " resourcesCurrent=" + resourcesCurrent
+                        + " requiredResourcesPresent=" + requiredResourcesPresent
                         + " doExtract=" + doExtract);
 
                 /* load library before unzipping which may take a while
@@ -309,7 +325,6 @@ public class RockboxService extends Service
                            progressData.putInt("value", progressData.getInt("value", 0) + 1);
                            putResult(RESULT_LIB_LOAD_PROGRESS, progressData);
                         }
-                        arbitraryFile.setLastModified(libMisc.lastModified());
                         writeTextFile(resourceMarkerFile, Y2_RESOURCE_VERSION + "\n");
                         Y2Marker.write(RockboxService.this, "RockboxService:extract complete");
                     } catch(Exception e) {
@@ -329,7 +344,7 @@ public class RockboxService extends Service
                 File rockboxConfig = new File(Environment.getExternalStorageDirectory(), ".rockbox/config.cfg");
                 if (shouldWriteDefaultConfig(rockboxConfig)) {
                     Y2Marker.write(RockboxService.this,
-                            "RockboxService:writing v19 default config path="
+                            "RockboxService:writing v25 default config path="
                             + rockboxConfig.getAbsolutePath());
                     File rbDir = new File(rockboxConfig.getParent());
                     if (!rbDir.exists())
@@ -414,7 +429,7 @@ public class RockboxService extends Service
             }
         }
 
-        boolean shouldWrite = generated && !current;
+        boolean shouldWrite = !current;
         Y2Marker.write(this, "RockboxService:shouldWriteDefaultConfig generated="
                 + generated + " current=" + current + " targetVersion="
                 + Y2_CONFIG_VERSION + " shouldWrite=" + shouldWrite);
@@ -426,23 +441,27 @@ public class RockboxService extends Service
         try {
             strm.write("# config generated by RockboxService\n");
             strm.write("# y2 config version: " + Y2_CONFIG_VERSION + "\n");
-            strm.write("wps: /.rockbox/wps/iClassic-MOD.wps\n");
-            strm.write("sbs: /.rockbox/wps/iClassic-MOD.sbs\n");
-            strm.write("backdrop: /.rockbox/backdrops/iClassic_bd-MOD.bmp\n");
-            strm.write("font: /.rockbox/fonts/27-Adobe-Helvetica-Bold.fnt\n");
-            strm.write("iconset: /.rockbox/icons/Barebones-4x14.bmp\n");
-            strm.write("viewers iconset: /.rockbox/icons/Barebones-4x14.bmp\n");
             strm.write("volume: -75\n");
-            strm.write("selector type: bar (gradient)\n");
+            strm.write("wps: /.rockbox/wps/MacClassic.wps\n");
+            strm.write("fms: -\n");
+            strm.write("sbs: -\n");
+            strm.write("backdrop: /.rockbox/backdrops/MacClassic480.bmp\n");
+            strm.write("font: /.rockbox/fonts/24-Terminus-Bold.fnt\n");
+            strm.write("iconset: /.rockbox/-\n");
+            strm.write("viewers iconset: /.rockbox/-\n");
+            strm.write("selector type: bar (inverse)\n");
             strm.write("statusbar: off\n");
             strm.write("scrollbar: off\n");
             strm.write("list padding: 10\n");
-            strm.write("show icons: on\n");
+            strm.write("show icons: off\n");
             strm.write("foreground color: 000000\n");
             strm.write("background color: FFFFFF\n");
-            strm.write("line selector start color: 6BA6DE\n");
-            strm.write("line selector end color: 186DBD\n");
-            strm.write("line selector text color: FFFFFF\n");
+            strm.write("line selector start color: FFFFFF\n");
+            strm.write("line selector end color: FFFFFF\n");
+            strm.write("line selector text color: 000000\n");
+            strm.write("list separator height: auto\n");
+            strm.write("list separator color: 808080\n");
+            strm.write("ui viewport: 6,3,468,354,1,000000,FFFFFF\n");
             strm.write("list wraparound: off\n");
             strm.write("root menu order: shortcuts,database,wps,files,settings,playlists,system_menu\n");
             strm.write("start in screen: root\n");
@@ -480,10 +499,10 @@ public class RockboxService extends Service
             strm = new OutputStreamWriter(new FileOutputStream(shortcuts));
             strm.write("# shortcuts generated by RockboxService\n");
             strm.write("# y2 shortcuts version: " + Y2_CONFIG_VERSION + "\n");
-            writeShortcut(strm, "file", "/.rockbox/rocks/demos/pictureflow.rock", "PictureFlow");
             writeShortcut(strm, "separator", "", "Music");
             writeShortcut(strm, "browse", "/storage/sdcard1/Music/", "SD Music");
             writeShortcut(strm, "browse", "/storage/sdcard0/Music/", "Internal Music");
+            writeShortcut(strm, "file", "/.rockbox/rocks/demos/pictureflow.rock", "PictureFlow");
             writeShortcut(strm, "playlist menu", "/storage/sdcard1/Music/", "Play SD Music...");
             writeShortcut(strm, "playlist menu", "/storage/sdcard0/Music/", "Play Internal Music...");
             writeShortcut(strm, "setting", "shuffle", "Shuffle");
@@ -567,9 +586,93 @@ public class RockboxService extends Service
         logFile("pictureflow-rock", new File(rbDir, "rocks/demos/pictureflow.rock"));
         logFile("pictureflow-splash", new File(rbDir, "rocks/demos/pictureflow_splash.bmp"));
         logFile("pictureflow-empty", new File(rbDir, "rocks/demos/pictureflow_emptyslide.bmp"));
+        logFile("theme-macclassic-cfg", new File(rbDir, "themes/MacClassic.cfg"));
+        logFile("theme-macclassic-dark-cfg", new File(rbDir, "themes/MacClassic-Dark.cfg"));
         logFile("theme-square-cfg", new File(rbDir, "themes/iClassic-MOD.cfg"));
         logFile("theme-square-wps", new File(rbDir, "wps/iClassic-MOD.wps"));
         logFile("theme-original-cfg", new File(rbDir, "themes/iClassic.cfg"));
+        logFile("theme-podone-cfg", new File(rbDir, "themes/PodOne.cfg"));
+        logFile("theme-podone-wps", new File(rbDir, "wps/PodOne.wps"));
+        logFile("theme-snazz3-cfg", new File(rbDir, "themes/SNAZZ3.cfg"));
+        logFile("theme-snazz3-wps", new File(rbDir, "wps/SNAZZ3.wps"));
+        logConfigState(new File(rbDir, "config.cfg"));
+        logDatabaseState(rbDir);
+        logDirectory("rockbox-themes", new File(rbDir, "themes"));
+        logDirectory("stock-internal-themes", new File("/storage/sdcard0/Themes"));
+        logDirectory("stock-sd-themes", new File("/storage/sdcard1/Themes"));
+    }
+
+    private boolean requiredResourcesPresent(File rbDir) {
+        boolean present = true;
+        for (int i = 0; i < Y2_REQUIRED_RESOURCE_FILES.length; i++) {
+            File file = new File(rbDir, Y2_REQUIRED_RESOURCE_FILES[i]);
+            boolean exists = file.exists();
+            Y2Marker.write(this, "ResourceCheck: requiredFile path="
+                    + file.getAbsolutePath()
+                    + " exists=" + exists
+                    + " size=" + (exists ? file.length() : -1));
+            if (!exists)
+                present = false;
+        }
+        return present;
+    }
+
+    private static String resourceDecisionReason(boolean resourcesCurrent,
+            boolean requiredResourcesPresent) {
+        if (!resourcesCurrent)
+            return "marker-missing-or-outdated";
+        if (!requiredResourcesPresent)
+            return "required-files-missing";
+        return "marker-current-required-files-present";
+    }
+
+    private void logDatabaseState(File rbDir) {
+        File idx = new File(rbDir, "database_idx.tcd");
+        File tmp = new File(rbDir, "database_tmp.tcd");
+        int databaseFiles = 0;
+        for (int i = 0; i <= 12; i++) {
+            if (new File(rbDir, "database_" + i + ".tcd").exists())
+                databaseFiles++;
+        }
+        boolean complete = idx.exists();
+        Y2Marker.write(this, "DatabaseState: idxExists=" + idx.exists()
+                + " idxSize=" + (idx.exists() ? idx.length() : -1)
+                + " tmpExists=" + tmp.exists()
+                + " tmpSize=" + (tmp.exists() ? tmp.length() : -1)
+                + " databaseFiles=" + databaseFiles
+                + " complete=" + complete);
+        Y2Marker.write(this, "DatabaseGuard: action=allow reason=root-startup-no-auto-database");
+    }
+
+    private void logConfigState(File config) {
+        Y2Marker.write(this, "ConfigState: activeWps=" + readConfigValue(config, "wps:")
+                + " activeSbs=" + readConfigValue(config, "sbs:")
+                + " activeFont=" + readConfigValue(config, "font:")
+                + " activeBackdrop=" + readConfigValue(config, "backdrop:"));
+    }
+
+    private static String readConfigValue(File config, String prefix) {
+        BufferedReader reader = null;
+        try {
+            if (!config.exists())
+                return "<missing>";
+            reader = new BufferedReader(new FileReader(config));
+            String line;
+            while ((line = reader.readLine()) != null) {
+                if (line.startsWith(prefix))
+                    return line.substring(prefix.length()).trim();
+            }
+            return "<unset>";
+        } catch (Exception e) {
+            return "<error>";
+        } finally {
+            if (reader != null) {
+                try {
+                    reader.close();
+                } catch (IOException ignored) {
+                }
+            }
+        }
     }
 
     private void logDirectory(String label, File dir) {
@@ -786,7 +889,7 @@ public class RockboxService extends Service
         try {
             java.util.List<ExternalAppsManager.AppInfo> apps = externalAppsManager.getInstalledApps();
             if (index >= 0 && index < apps.size()) {
-                return externalAppsManager.launchApp(apps.get(index).packageName);
+                return externalAppsManager.launchApp(apps.get(index));
             }
         } catch (Exception e) {
             Logger.d("Error launching app at index: " + index, e);

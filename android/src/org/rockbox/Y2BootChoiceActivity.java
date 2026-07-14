@@ -79,11 +79,18 @@ public class Y2BootChoiceActivity extends Activity {
             return;
         decided = true;
         Y2BootState.chooseDefaultFirmware(this, Y2BootState.BOOT_ROCKBOX);
+        Y2BootState.prepareRockboxLaunch(this, "boot-choice-" + reason);
+        Y2SystemControl.suppressStockForRockbox(this, "boot-choice-" + reason);
         Y2Marker.write(this, "Y2BootChoiceActivity:launchRockbox reason=" + reason
                 + " " + Y2BootState.describe(this));
+        if (!Y2BootState.canLaunchRockbox(this, "boot-choice-" + reason)) {
+            finish();
+            return;
+        }
         Intent activity = new Intent(this, RockboxActivity.class);
         activity.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         startActivity(activity);
+        Y2SystemControl.requestRockboxForeground(this, "boot-choice-" + reason);
         finish();
     }
 
@@ -92,6 +99,9 @@ public class Y2BootChoiceActivity extends Activity {
             return;
         decided = true;
         Y2BootState.chooseDefaultFirmware(this, Y2BootState.BOOT_STOCK);
+        Y2BootState.blockRockboxLaunch(this, Y2BootState.BOOT_STOCK,
+                "boot-choice-" + reason);
+        Y2SystemControl.enableStockForStockRoute(this, "boot-choice-" + reason);
         Y2Marker.write(this, "Y2BootChoiceActivity:chooseStock reason=" + reason
                 + " " + Y2BootState.describe(this));
         finish();
@@ -101,6 +111,8 @@ public class Y2BootChoiceActivity extends Activity {
         if (decided)
             return;
         decided = true;
+        Y2BootState.blockRockboxLaunch(this, Y2BootState.BOOT_SETTINGS,
+                "boot-choice-" + reason);
         Y2Marker.write(this, "Y2BootChoiceActivity:openBootSettings reason=" + reason);
         Intent activity = new Intent(this, Y2BootSettingsActivity.class);
         activity.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);

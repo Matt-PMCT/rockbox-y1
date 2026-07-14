@@ -9,7 +9,7 @@ import android.os.Looper;
 public class Y2BootLaunchService extends Service {
     public static final String ACTION_BOOT_COMPLETED = "org.rockbox.y2.BOOT_COMPLETED";
     public static final String ACTION_REASSERT_ROCKBOX = "org.rockbox.y2.REASSERT_ROCKBOX";
-    private static final long BOOT_LAUNCH_DELAY_MS = 2000L;
+    private static final long BOOT_LAUNCH_DELAY_MS = 1500L;
     private static final long REASSERT_DELAY_MS = 1000L;
     private static final long REASSERT_DEBOUNCE_MS = 5000L;
     private static long lastReassertRequestAt = 0L;
@@ -53,41 +53,35 @@ public class Y2BootLaunchService extends Service {
     }
 
     private void dispatchBootDefault() {
-        String defaultBoot = Y2BootState.getDefaultBoot(this);
-        String selected = Y2BootState.getSelectedFirmware(this);
+        Y2BootState.ensureV25Defaults(this);
         Y2Marker.write(this, "Y2BootLaunchService:dispatchBootDefault "
                 + Y2BootState.describe(this));
-        if (Y2BootState.BOOT_ROCKBOX.equals(selected)) {
-            Y2Marker.write(this,
-                    "Y2BootLaunchService:skip chooser, Rockbox already selected");
-            launchRockbox("already-selected");
-            return;
-        }
-        if (Y2BootState.BOOT_ROCKBOX.equals(defaultBoot)) {
-            launchRockbox("default");
-        } else if (Y2BootState.BOOT_STOCK.equals(defaultBoot)) {
-            Y2BootState.setSelectedFirmware(this, Y2BootState.BOOT_STOCK);
-            Y2Marker.write(this, "Y2BootLaunchService:stock default selected");
-            stopSelf();
-        } else {
-            if (Y2BootState.hasFirstChoice(this)) {
-                Y2Marker.write(this,
-                        "Y2BootLaunchService:first choice already made, suppressing ask chooser");
-                stopSelf();
-                return;
-            }
-            Intent activity = new Intent(this, Y2BootChoiceActivity.class);
-            activity.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            startActivity(activity);
-            Y2Marker.write(this, "Y2BootLaunchService:launched Y2BootChoiceActivity");
-            stopSelf();
-        }
+        Intent activity = new Intent(this, Y2BootKeyCaptureActivity.class);
+        activity.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        startActivity(activity);
+        Y2Marker.write(this,
+                "Y2BootLaunchService:launched Y2BootKeyCaptureActivity mode=forced-router-no-chooser");
+        stopSelf();
     }
 
     private void reassertRockbox() {
         Y2Marker.write(this, "Y2BootLaunchService:reassertRockbox "
                 + Y2BootState.describe(this));
-        if (Y2BootState.isRockboxSelected(this))
+        if (Y2BootState.isBootKeyCaptureActive(this)) {
+            Y2Marker.write(this,
+                    "Y2BootLaunchService:skip reassert reason=boot-key-active "
+                    + Y2BootState.describe(this));
+            stopSelf();
+            return;
+        }
+        if (Y2BootState.isBootSettingsActive(this)) {
+            Y2Marker.write(this,
+                    "Y2BootLaunchService:skip reassert reason=boot-settings-active "
+                    + Y2BootState.describe(this));
+            stopSelf();
+            return;
+        }
+        if (Y2BootState.canLaunchRockbox(this, "storage-reassert"))
             launchRockbox("storage-reassert");
         else
             stopSelf();
@@ -112,11 +106,19 @@ public class Y2BootLaunchService extends Service {
             return;
         }
         lastLaunchAt = now;
-        Y2BootState.setSelectedFirmware(this, Y2BootState.BOOT_ROCKBOX);
+        if (!Y2BootState.canLaunchRockbox(this, reason)) {
+            Y2Marker.write(this, "Y2BootLaunchService:deny launch reason="
+                    + reason + " " + Y2BootState.describe(this));
+            stopSelf();
+            return;
+        }
+        Y2BootState.prepareRockboxLaunch(this, reason);
+        Y2SystemControl.suppressStockForRockbox(this, reason);
         Y2Marker.write(this, "Y2BootLaunchService:launchRockbox reason=" + reason);
         Intent activity = new Intent(this, RockboxActivity.class);
         activity.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         startActivity(activity);
+        Y2SystemControl.requestRockboxForeground(this, reason);
         stopSelf();
     }
 

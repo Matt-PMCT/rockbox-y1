@@ -14,22 +14,20 @@ public class Y2StorageReceiver extends BroadcastReceiver {
                 + " state=" + Environment.getExternalStorageState()
                 + " " + Y2BootState.describe(context));
 
-        if (!Y2BootState.isRockboxSelected(context))
-            return;
-
         if (Intent.ACTION_MEDIA_MOUNTED.equals(action)
                 || Intent.ACTION_MEDIA_SCANNER_FINISHED.equals(action)
+                || Intent.ACTION_MEDIA_UNMOUNTED.equals(action)
+                || Intent.ACTION_MEDIA_EJECT.equals(action)
+                || "android.intent.action.UMS_CONNECTED".equals(action)
                 || "android.intent.action.UMS_DISCONNECTED".equals(action)) {
-            RockboxService serviceInstance = RockboxService.getInstance();
-            if (serviceInstance != null && serviceInstance.isRockboxRunning()
-                    && serviceInstance.getActivity() != null) {
-                Y2Marker.write(context,
-                        "Y2StorageReceiver:skip reassert reason=already-active");
-                return;
-            }
-            Intent service = new Intent(context, Y2BootLaunchService.class);
-            service.setAction(Y2BootLaunchService.ACTION_REASSERT_ROCKBOX);
-            context.startService(service);
+            Y2BootState.noteUsbStorageWindow(context, action);
+            Y2Marker.write(context,
+                    "Y2StorageReceiver:skip reassert reason=usb-storage-access "
+                    + Y2BootState.describe(context));
+            return;
         }
+
+        Y2Marker.write(context, "Y2StorageReceiver:ignore non-usb action=" + action
+                + " " + Y2BootState.describe(context));
     }
 }

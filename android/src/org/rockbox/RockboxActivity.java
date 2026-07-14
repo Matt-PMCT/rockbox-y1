@@ -41,7 +41,13 @@ public class RockboxActivity extends Activity
     public void onCreate(Bundle savedInstanceState) 
     {
         Y2Marker.installUncaughtExceptionHandler();
-        Y2BootState.setSelectedFirmware(this, Y2BootState.BOOT_ROCKBOX);
+        if (!Y2BootState.canLaunchRockbox(this, "RockboxActivity:onCreate")) {
+            Y2Marker.write(this, "RockboxActivity:finish denied by launch guard "
+                    + Y2BootState.describe(this));
+            super.onCreate(savedInstanceState);
+            finish();
+            return;
+        }
         Y2Marker.write(this, "RockboxActivity:onCreate start "
                 + Y2BootState.describe(this));
         super.onCreate(savedInstanceState);
@@ -193,6 +199,8 @@ public class RockboxActivity extends Activity
         /* this will cause the framebuffer's Surface to be destroyed, enabling
          * us to disable drawing */
         setVisible(false);
+        Y2Marker.write(this, "RockboxActivity:onPause no foreground reassert in v25 "
+                + Y2BootState.describe(this));
     }
     
     @Override
@@ -201,6 +209,8 @@ public class RockboxActivity extends Activity
         super.onStop();
         Y2Marker.write(this, "RockboxActivity:onStop " + Y2BootState.describe(this));
         setServiceActivity(false);
+        Y2Marker.write(this, "RockboxActivity:onStop no foreground reassert in v25 "
+                + Y2BootState.describe(this));
     }
     
     @Override
