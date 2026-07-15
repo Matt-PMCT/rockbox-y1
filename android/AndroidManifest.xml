@@ -35,13 +35,7 @@
 			android:launchMode="singleTask"
 			android:label="Y2 Boot Keys"
 			android:screenOrientation="landscape"
-			android:configChanges="orientation|keyboardHidden" >
-			<intent-filter android:priority="1000">
-				<action android:name="android.intent.action.MAIN" />
-				<category android:name="android.intent.category.HOME" />
-				<category android:name="android.intent.category.DEFAULT" />
-			</intent-filter>
-		</activity>
+			android:configChanges="orientation|keyboardHidden" />
 
 		<service android:name=".RockboxService">
 			<intent-filter>
@@ -58,10 +52,15 @@
 
 		<receiver
 			android:name=".Y2BootReceiver"
+			android:enabled="false"
+			android:exported="false" />
+
+		<receiver
+			android:name=".Y2FirmwareRouteReceiver"
 			android:enabled="true"
-			android:exported="false">
+			android:exported="true">
 			<intent-filter>
-				<action android:name="android.intent.action.BOOT_COMPLETED" />
+				<action android:name="org.rockbox.y2.FIRMWARE_ROUTE" />
 			</intent-filter>
 		</receiver>
 
