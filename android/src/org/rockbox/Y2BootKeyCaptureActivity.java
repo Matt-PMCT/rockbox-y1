@@ -35,6 +35,7 @@ public class Y2BootKeyCaptureActivity extends Activity {
         Y2Marker.write(this, "BootKey:onCreate mode=quiet-android-level-capture timeoutMs="
                 + NO_BUTTON_TIMEOUT_MS
                 + Y2BootState.describe(this));
+        Y2Marker.writeDebugSnapshot(this, "BootKey:onCreate");
         startRawInputCapture("normal-getevent", new String[] {"getevent", "-lt"});
         startRawInputCapture("root-getevent", new String[] {"su", "-c", "getevent -lt"});
 
@@ -97,6 +98,7 @@ public class Y2BootKeyCaptureActivity extends Activity {
         Y2Marker.write(this, "BootKey:applyAction reason="
                 + reason + " button=" + button + " action=" + action
                 + " resolvedAction=" + resolved + " " + Y2BootState.describe(this));
+        Y2Marker.writeDebugSnapshot(this, "BootKey:applyAction-" + reason);
 
         if (Y2BootState.BOOT_SETTINGS.equals(resolved)) {
             Y2BootState.blockRockboxLaunch(this, Y2BootState.BOOT_SETTINGS, reason);

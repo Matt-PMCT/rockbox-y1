@@ -24,6 +24,7 @@ public class Y2BootLaunchService extends Service {
                 + (intent == null ? "null" : intent.getAction())
                 + " flags=" + flags + " startId=" + startId
                 + " " + Y2BootState.describe(this));
+        Y2Marker.writeDebugSnapshot(this, "Y2BootLaunchService:onStartCommand");
         String action = intent == null ? null : intent.getAction();
         if (ACTION_REASSERT_ROCKBOX.equals(action)) {
             long now = System.currentTimeMillis();
@@ -56,6 +57,7 @@ public class Y2BootLaunchService extends Service {
         Y2BootState.ensureV25Defaults(this);
         Y2Marker.write(this, "Y2BootLaunchService:dispatchBootDefault "
                 + Y2BootState.describe(this));
+        Y2Marker.writeDebugSnapshot(this, "Y2BootLaunchService:dispatchBootDefault");
         Intent activity = new Intent(this, Y2BootKeyCaptureActivity.class);
         activity.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         startActivity(activity);

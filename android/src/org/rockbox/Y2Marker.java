@@ -1,6 +1,7 @@
 package org.rockbox;
 
 import android.content.Context;
+import android.os.Build;
 import android.os.Environment;
 import android.os.Process;
 import android.os.SystemClock;
@@ -11,8 +12,9 @@ import java.io.StringWriter;
 import java.util.HashSet;
 
 public final class Y2Marker {
-    private static final String BUILD_VERSION = "25";
-    private static final String MARKER_NAME = "y2_rockbox_v25_usb_bootkey_marker.txt";
+    private static final String BUILD_VERSION = "29";
+    private static final String MARKER_NAME = "y2_rockbox_v29_recovery_debug_marker.txt";
+    private static final String DEBUG_NAME = "y2_rockbox_v29_recovery_debug_snapshot.txt";
     private static boolean exceptionHandlerInstalled = false;
 
     private Y2Marker() {
@@ -64,6 +66,54 @@ public final class Y2Marker {
         writeToKnownLocations(context, line.toString());
     }
 
+    public static void writeDebugSnapshot(Context context, String event) {
+        StringBuilder text = new StringBuilder();
+        text.append("event=");
+        text.append(event);
+        text.append("\nwallMs=");
+        text.append(System.currentTimeMillis());
+        text.append("\nelapsedMs=");
+        text.append(SystemClock.elapsedRealtime());
+        text.append("\nbuildVersion=");
+        text.append(BUILD_VERSION);
+        text.append("\npid=");
+        text.append(Process.myPid());
+        text.append("\nexternalState=");
+        text.append(Environment.getExternalStorageState());
+        text.append("\nexternalStorageDirectory=");
+        File external = Environment.getExternalStorageDirectory();
+        text.append(external == null ? "null" : external.getAbsolutePath());
+        text.append("\ncontextFilesDir=");
+        text.append(context == null ? "null" : context.getFilesDir().getAbsolutePath());
+        text.append("\ncontextExternalFilesDir=");
+        File externalFiles = context == null ? null : context.getExternalFilesDir(null);
+        text.append(externalFiles == null ? "null" : externalFiles.getAbsolutePath());
+        text.append("\nmodel=");
+        text.append(Build.MODEL);
+        text.append("\ndevice=");
+        text.append(Build.DEVICE);
+        text.append("\nproduct=");
+        text.append(Build.PRODUCT);
+        text.append("\nmanufacturer=");
+        text.append(Build.MANUFACTURER);
+        text.append("\nandroidRelease=");
+        text.append(Build.VERSION.RELEASE);
+        text.append("\nsdkInt=");
+        text.append(Build.VERSION.SDK_INT);
+        text.append("\nbootState=");
+        text.append(context == null ? "context-null" : Y2BootState.describe(context));
+        text.append("\nknownPaths:\n");
+        appendPathStatus(text, "/storage/sdcard0");
+        appendPathStatus(text, "/sdcard");
+        appendPathStatus(text, "/mnt/sdcard");
+        appendPathStatus(text, "/storage/sdcard1");
+        appendPathStatus(text, "/mnt/external_sd");
+        text.append("\n");
+
+        writeToKnownLocations(context, "DebugSnapshot:" + event + "\n" + text.toString());
+        writeDebugToKnownLocations(context, text.toString());
+    }
+
     private static void writeToKnownLocations(Context context, String text) {
         HashSet<String> written = new HashSet<String>();
         appendOnce(written, new File("/storage/sdcard0", MARKER_NAME), text);
@@ -80,6 +130,38 @@ public final class Y2Marker {
 
             appendOnce(written, new File(context.getFilesDir(), MARKER_NAME), text);
         }
+    }
+
+    private static void writeDebugToKnownLocations(Context context, String text) {
+        HashSet<String> written = new HashSet<String>();
+        appendOnce(written, new File("/storage/sdcard0", DEBUG_NAME), text);
+        appendOnce(written, new File("/sdcard", DEBUG_NAME), text);
+
+        File external = Environment.getExternalStorageDirectory();
+        if (external != null)
+            appendOnce(written, new File(external, DEBUG_NAME), text);
+
+        if (context != null) {
+            File externalFiles = context.getExternalFilesDir(null);
+            if (externalFiles != null)
+                appendOnce(written, new File(externalFiles, DEBUG_NAME), text);
+
+            appendOnce(written, new File(context.getFilesDir(), DEBUG_NAME), text);
+        }
+    }
+
+    private static void appendPathStatus(StringBuilder text, String path) {
+        File file = new File(path);
+        text.append(path);
+        text.append(" exists=");
+        text.append(file.exists());
+        text.append(" directory=");
+        text.append(file.isDirectory());
+        text.append(" canRead=");
+        text.append(file.canRead());
+        text.append(" canWrite=");
+        text.append(file.canWrite());
+        text.append("\n");
     }
 
     private static void appendOnce(HashSet<String> written, File file, String text) {
