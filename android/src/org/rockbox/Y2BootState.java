@@ -2,7 +2,11 @@ package org.rockbox;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.os.Process;
 import android.os.SystemClock;
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileReader;
 
 public final class Y2BootState {
     public static final String BOOT_ASK = "ask";
@@ -34,7 +38,23 @@ public final class Y2BootState {
     private static final String KEY_RESOLVED_ACTION = "resolved_action";
     private static final String KEY_SETTINGS_VERSION = "settings_version";
     private static final String KEY_USB_STORAGE_GRACE_UNTIL_MS = "usb_storage_grace_until_ms";
+    private static final String KEY_STORAGE_EVENT_ACTION = "storage_event_action";
+    private static final String KEY_STORAGE_EVENT_ELAPSED_MS = "storage_event_elapsed_ms";
+    private static final String KEY_STORAGE_RETURN_CANDIDATE = "storage_return_candidate";
+    private static final String KEY_SECONDARY_STORAGE_EXPECTED = "secondary_storage_expected";
+    private static final String KEY_USB_RETURN_PENDING = "usb_return_pending";
+    private static final String KEY_EXPECTED_ROCKBOX_EXIT = "expected_rockbox_exit";
+    private static final String KEY_EXPECTED_ROCKBOX_EXIT_AT_MS = "expected_rockbox_exit_at_ms";
+    private static final String KEY_ROCKBOX_PROCESS_PID = "rockbox_process_pid";
+    private static final String KEY_ROCKBOX_PROCESS_START_MS = "rockbox_process_start_ms";
+    private static final String KEY_ROCKBOX_PROCESS_HEALTHY = "rockbox_process_healthy";
+    private static final String KEY_ROCKBOX_PROCESS_BOOT_ID = "rockbox_process_boot_id";
+    private static final String KEY_RAPID_ROCKBOX_FAILURES = "rapid_rockbox_failures";
+    private static final String KEY_ROCKBOX_RELAUNCH_BLOCKED = "rockbox_relaunch_blocked";
     private static final long USB_STORAGE_GRACE_MS = 120000L;
+    private static final long EXPECTED_EXIT_WINDOW_MS = 120000L;
+    private static final long RAPID_FAILURE_WINDOW_MS = 30000L;
+    private static final int MAX_RAPID_FAILURES = 2;
 
     private Y2BootState() {
     }
@@ -50,6 +70,8 @@ public final class Y2BootState {
                 .putString(KEY_DETECTED_BUTTON, "unknown")
                 .putString(KEY_RESOLVED_ACTION, SELECT_UNSET)
                 .putString(KEY_ROCKBOX_LAUNCH_REASON, "reset-session")
+                .putBoolean(KEY_ROCKBOX_RELAUNCH_BLOCKED, false)
+                .putInt(KEY_RAPID_ROCKBOX_FAILURES, 0)
                 .commit();
     }
 
@@ -63,6 +85,8 @@ public final class Y2BootState {
                 .putString(KEY_DETECTED_BUTTON, "unknown")
                 .putString(KEY_RESOLVED_ACTION, SELECT_UNSET)
                 .putString(KEY_ROCKBOX_LAUNCH_REASON, "boot-start")
+                .putBoolean(KEY_ROCKBOX_RELAUNCH_BLOCKED, false)
+                .putInt(KEY_RAPID_ROCKBOX_FAILURES, 0)
                 .commit();
     }
 
@@ -351,6 +375,207 @@ public final class Y2BootState {
                 < prefs(context).getLong(KEY_USB_STORAGE_GRACE_UNTIL_MS, 0L);
     }
 
+    public static void noteStorageEvent(Context context, String action,
+            boolean returnCandidate) {
+        long now = SystemClock.elapsedRealtime();
+        SharedPreferences p = prefs(context);
+        boolean secondaryExpected = p.getBoolean(KEY_SECONDARY_STORAGE_EXPECTED, false);
+        File secondary = new File("/storage/sdcard1");
+        if (!returnCandidate && secondary.exists() && secondary.isDirectory()
+                && secondary.canRead()) {
+            secondaryExpected = true;
+        }
+        p.edit()
+                .putString(KEY_STORAGE_EVENT_ACTION, action == null ? "null" : action)
+                .putLong(KEY_STORAGE_EVENT_ELAPSED_MS, now)
+                .putBoolean(KEY_STORAGE_RETURN_CANDIDATE, returnCandidate)
+                .putBoolean(KEY_SECONDARY_STORAGE_EXPECTED, secondaryExpected)
+                .commit();
+        Y2Marker.write(context, "BootState:storageEvent action=" + action
+                + " returnCandidate=" + returnCandidate
+                + " secondaryExpected=" + secondaryExpected
+                + " eventElapsedMs=" + now);
+    }
+
+    public static void noteExpectedRockboxExit(Context context, String reason) {
+        long now = SystemClock.elapsedRealtime();
+        prefs(context).edit()
+                .putBoolean(KEY_EXPECTED_ROCKBOX_EXIT, true)
+                .putLong(KEY_EXPECTED_ROCKBOX_EXIT_AT_MS, now)
+                .putBoolean(KEY_USB_RETURN_PENDING, true)
+                .commit();
+        Y2Marker.write(context, "BootState:expectedRockboxExit reason=" + reason
+                + " elapsedMs=" + now);
+    }
+
+    public static boolean isUsbReturnPending(Context context) {
+        return prefs(context).getBoolean(KEY_USB_RETURN_PENDING, false);
+    }
+
+    public static boolean isLatestStorageEventReturnCandidate(Context context) {
+        return prefs(context).getBoolean(KEY_STORAGE_RETURN_CANDIDATE, false);
+    }
+
+    public static long storageEventAgeMs(Context context) {
+        long then = prefs(context).getLong(KEY_STORAGE_EVENT_ELAPSED_MS, 0L);
+        long now = SystemClock.elapsedRealtime();
+        if (then <= 0L || now < then)
+            return Long.MAX_VALUE;
+        return now - then;
+    }
+
+    public static String getLastStorageEventAction(Context context) {
+        return prefs(context).getString(KEY_STORAGE_EVENT_ACTION, "none");
+    }
+
+    public static boolean isSecondaryStorageExpected(Context context) {
+        return prefs(context).getBoolean(KEY_SECONDARY_STORAGE_EXPECTED, false);
+    }
+
+    public static void completeUsbStorageReturn(Context context, String reason) {
+        prefs(context).edit()
+                .putBoolean(KEY_USB_RETURN_PENDING, false)
+                .putBoolean(KEY_EXPECTED_ROCKBOX_EXIT, false)
+                .putLong(KEY_EXPECTED_ROCKBOX_EXIT_AT_MS, 0L)
+                .putBoolean(KEY_SECONDARY_STORAGE_EXPECTED, false)
+                .commit();
+        Y2Marker.write(context, "BootState:completeUsbStorageReturn reason=" + reason
+                + " lastAction=" + getLastStorageEventAction(context));
+    }
+
+    public static boolean beginRockboxProcessLaunch(Context context, String reason) {
+        SharedPreferences p = prefs(context);
+        long now = SystemClock.elapsedRealtime();
+        int pid = Process.myPid();
+        int previousPid = p.getInt(KEY_ROCKBOX_PROCESS_PID, 0);
+        long previousStart = p.getLong(KEY_ROCKBOX_PROCESS_START_MS, 0L);
+        boolean previousHealthy = p.getBoolean(KEY_ROCKBOX_PROCESS_HEALTHY, false);
+        int rapidFailures = p.getInt(KEY_RAPID_ROCKBOX_FAILURES, 0);
+        String bootId = readBootId();
+        String previousBootId = p.getString(KEY_ROCKBOX_PROCESS_BOOT_ID, "");
+        boolean sameBoot = bootId.length() == 0 || previousBootId.length() == 0
+                ? now >= previousStart
+                : bootId.equals(previousBootId);
+
+        if (!sameBoot) {
+            previousPid = 0;
+            previousStart = 0L;
+            previousHealthy = false;
+            rapidFailures = 0;
+            p.edit()
+                    .putBoolean(KEY_ROCKBOX_RELAUNCH_BLOCKED, false)
+                    .putInt(KEY_RAPID_ROCKBOX_FAILURES, 0)
+                    .commit();
+        } else if (p.getBoolean(KEY_ROCKBOX_RELAUNCH_BLOCKED, false)) {
+            Y2Marker.write(context, "RelaunchGuard:block reason=already-blocked"
+                    + " request=" + reason
+                    + " pid=" + pid
+                    + " previousPid=" + previousPid
+                    + " rapidFailures=" + rapidFailures);
+            return false;
+        }
+
+        boolean expectedExit = p.getBoolean(KEY_EXPECTED_ROCKBOX_EXIT, false);
+        long expectedAt = p.getLong(KEY_EXPECTED_ROCKBOX_EXIT_AT_MS, 0L);
+        boolean expectedExitCurrent = expectedExit && now >= expectedAt
+                && now - expectedAt <= EXPECTED_EXIT_WINDOW_MS;
+
+        if (previousPid == pid && previousPid != 0) {
+            if (expectedExit) {
+                p.edit()
+                        .putBoolean(KEY_EXPECTED_ROCKBOX_EXIT, false)
+                        .putLong(KEY_EXPECTED_ROCKBOX_EXIT_AT_MS, 0L)
+                        .commit();
+            }
+            Y2Marker.write(context, "RelaunchGuard:allow reason=same-process"
+                    + " request=" + reason + " pid=" + pid
+                    + " healthy=" + previousHealthy);
+            return true;
+        }
+
+        if (previousPid != 0 && sameBoot) {
+            long delta = now - previousStart;
+            if (expectedExitCurrent) {
+                rapidFailures = 0;
+            } else if (!previousHealthy && delta >= 0L
+                    && delta <= RAPID_FAILURE_WINDOW_MS) {
+                rapidFailures++;
+            } else {
+                rapidFailures = 0;
+            }
+        } else {
+            rapidFailures = 0;
+        }
+
+        if (rapidFailures >= MAX_RAPID_FAILURES) {
+            p.edit()
+                    .putInt(KEY_RAPID_ROCKBOX_FAILURES, rapidFailures)
+                    .putBoolean(KEY_ROCKBOX_RELAUNCH_BLOCKED, true)
+                    .putBoolean(KEY_EXPECTED_ROCKBOX_EXIT, false)
+                    .putLong(KEY_EXPECTED_ROCKBOX_EXIT_AT_MS, 0L)
+                    .commit();
+            Y2Marker.write(context, "RelaunchGuard:block reason=rapid-process-loss"
+                    + " request=" + reason
+                    + " pid=" + pid
+                    + " previousPid=" + previousPid
+                    + " previousHealthy=" + previousHealthy
+                    + " rapidFailures=" + rapidFailures);
+            Y2Marker.writeDebugSnapshot(context, "RelaunchGuard:rapid-process-loss");
+            return false;
+        }
+
+        p.edit()
+                .putInt(KEY_ROCKBOX_PROCESS_PID, pid)
+                .putLong(KEY_ROCKBOX_PROCESS_START_MS, now)
+                .putBoolean(KEY_ROCKBOX_PROCESS_HEALTHY, false)
+                .putString(KEY_ROCKBOX_PROCESS_BOOT_ID, bootId)
+                .putInt(KEY_RAPID_ROCKBOX_FAILURES, rapidFailures)
+                .putBoolean(KEY_ROCKBOX_RELAUNCH_BLOCKED, false)
+                .putBoolean(KEY_EXPECTED_ROCKBOX_EXIT, false)
+                .putLong(KEY_EXPECTED_ROCKBOX_EXIT_AT_MS, 0L)
+                .commit();
+        Y2Marker.write(context, "RelaunchGuard:allow reason=process-start"
+                + " request=" + reason
+                + " pid=" + pid
+                + " previousPid=" + previousPid
+                + " previousHealthy=" + previousHealthy
+                + " expectedExit=" + expectedExitCurrent
+                + " rapidFailures=" + rapidFailures
+                + " bootId=" + bootId);
+        return true;
+    }
+
+    public static void markRockboxProcessHealthy(Context context, String reason) {
+        SharedPreferences p = prefs(context);
+        int pid = Process.myPid();
+        if (p.getInt(KEY_ROCKBOX_PROCESS_PID, 0) != pid)
+            return;
+        p.edit()
+                .putBoolean(KEY_ROCKBOX_PROCESS_HEALTHY, true)
+                .putInt(KEY_RAPID_ROCKBOX_FAILURES, 0)
+                .putBoolean(KEY_ROCKBOX_RELAUNCH_BLOCKED, false)
+                .commit();
+        Y2Marker.write(context, "RelaunchGuard:healthy reason=" + reason
+                + " pid=" + pid);
+    }
+
+    public static boolean isRockboxRelaunchBlocked(Context context) {
+        SharedPreferences p = prefs(context);
+        if (!p.getBoolean(KEY_ROCKBOX_RELAUNCH_BLOCKED, false))
+            return false;
+        String currentBootId = readBootId();
+        String storedBootId = p.getString(KEY_ROCKBOX_PROCESS_BOOT_ID, "");
+        if (currentBootId.length() > 0 && storedBootId.length() > 0
+                && !currentBootId.equals(storedBootId)) {
+            p.edit()
+                    .putBoolean(KEY_ROCKBOX_RELAUNCH_BLOCKED, false)
+                    .putInt(KEY_RAPID_ROCKBOX_FAILURES, 0)
+                    .commit();
+            return false;
+        }
+        return true;
+    }
+
     public static boolean hasFirstChoice(Context context) {
         return prefs(context).getBoolean(KEY_FIRST_CHOICE_MADE, false);
     }
@@ -371,6 +596,13 @@ public final class Y2BootState {
                 + " bootKeyCaptureActive=" + isBootKeyCaptureActive(context)
                 + " bootSettingsActive=" + isBootSettingsActive(context)
                 + " usbStorageWindowActive=" + isUsbStorageWindowActive(context)
+                + " usbReturnPending=" + isUsbReturnPending(context)
+                + " storageAction=" + getLastStorageEventAction(context)
+                + " storageReturnCandidate=" + isLatestStorageEventReturnCandidate(context)
+                + " rapidRockboxFailures="
+                + prefs(context).getInt(KEY_RAPID_ROCKBOX_FAILURES, 0)
+                + " relaunchBlocked="
+                + prefs(context).getBoolean(KEY_ROCKBOX_RELAUNCH_BLOCKED, false)
                 + " rockboxLaunchAllowed="
                 + prefs(context).getBoolean(KEY_ROCKBOX_LAUNCH_ALLOWED, false)
                 + " stockLockoutUntilMs="
@@ -380,6 +612,25 @@ public final class Y2BootState {
 
     private static SharedPreferences prefs(Context context) {
         return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+    }
+
+    private static String readBootId() {
+        BufferedReader reader = null;
+        try {
+            reader = new BufferedReader(
+                    new FileReader("/proc/sys/kernel/random/boot_id"));
+            String value = reader.readLine();
+            return value == null ? "" : value.trim();
+        } catch (Throwable ignored) {
+            return "";
+        } finally {
+            if (reader != null) {
+                try {
+                    reader.close();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
     }
 
     private static String normalizeDefault(String value) {

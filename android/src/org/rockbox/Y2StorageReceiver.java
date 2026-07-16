@@ -15,9 +15,9 @@ public class Y2StorageReceiver extends BroadcastReceiver {
                 + " " + Y2BootState.describe(context));
 
         if (Intent.ACTION_MEDIA_MOUNTED.equals(action)
-                || Intent.ACTION_MEDIA_SCANNER_FINISHED.equals(action)
-                || "android.intent.action.UMS_DISCONNECTED".equals(action)) {
+                || Intent.ACTION_MEDIA_SCANNER_FINISHED.equals(action)) {
             Y2BootState.noteUsbStorageWindow(context, action);
+            Y2BootState.noteStorageEvent(context, action, true);
             if (!Y2BootState.canLaunchRockbox(context, "storage-mounted-reassert")) {
                 Y2Marker.write(context,
                         "Y2StorageReceiver:skip reassert reason=route-not-rockbox "
@@ -37,8 +37,18 @@ public class Y2StorageReceiver extends BroadcastReceiver {
         if (Intent.ACTION_MEDIA_UNMOUNTED.equals(action)
                 || Intent.ACTION_MEDIA_EJECT.equals(action)
                 || "android.intent.action.MEDIA_SHARED".equals(action)
-                || "android.intent.action.UMS_CONNECTED".equals(action)) {
+                || "android.intent.action.UMS_CONNECTED".equals(action)
+                || "android.intent.action.UMS_DISCONNECTED".equals(action)) {
             Y2BootState.noteUsbStorageWindow(context, action);
+            Y2BootState.noteStorageEvent(context, action, false);
+            if (Intent.ACTION_MEDIA_UNMOUNTED.equals(action)
+                    || Intent.ACTION_MEDIA_EJECT.equals(action)
+                    || "android.intent.action.MEDIA_SHARED".equals(action)) {
+                Y2BootState.noteExpectedRockboxExit(context, action);
+            }
+            Intent cancel = new Intent(context, Y2BootLaunchService.class);
+            cancel.setAction(Y2BootLaunchService.ACTION_CANCEL_USB_RETURN);
+            context.startService(cancel);
             Y2Marker.write(context,
                     "Y2StorageReceiver:hold for usb-storage reason=" + action + " "
                     + Y2BootState.describe(context));

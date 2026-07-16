@@ -45,7 +45,9 @@ import android.content.DialogInterface;
 import android.content.Intent;
 import android.os.Bundle;
 import android.os.Environment;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.os.ResultReceiver;
 import android.view.KeyEvent;
 import android.util.Log;
@@ -56,7 +58,7 @@ import android.util.Log;
 
 public class RockboxService extends Service
 {
-    private static final String Y2_CONFIG_VERSION = "25";
+    private static final String Y2_CONFIG_VERSION = "26";
     private static final String Y2_RESOURCE_VERSION = "22";
     private static final String Y2_RESOURCE_MARKER = "y2_resource_version.txt";
     private static final String[] Y2_REQUIRED_RESOURCE_FILES = {
@@ -344,7 +346,7 @@ public class RockboxService extends Service
                 File rockboxConfig = new File(Environment.getExternalStorageDirectory(), ".rockbox/config.cfg");
                 if (shouldWriteDefaultConfig(rockboxConfig)) {
                     Y2Marker.write(RockboxService.this,
-                            "RockboxService:writing v25 default config path="
+                            "RockboxService:writing v26 default config path="
                             + rockboxConfig.getAbsolutePath());
                     File rbDir = new File(rockboxConfig.getParent());
                     if (!rbDir.exists())
@@ -359,6 +361,7 @@ public class RockboxService extends Service
                     }
                 }
                 writeDefaultShortcuts();
+                cleanEmptyDatabaseTemp();
                 logStorageAndDatabaseState("before-native-main");
 
                 /* Start native code */
@@ -367,6 +370,7 @@ public class RockboxService extends Service
                 putResult(RESULT_INVOKING_MAIN);
 
                 Y2Marker.write(RockboxService.this, "RockboxService:native main begin");
+                scheduleHealthyProcessMarker();
                 main();
                 Y2Marker.write(RockboxService.this, "RockboxService:native main returned");
 
@@ -429,7 +433,7 @@ public class RockboxService extends Service
             }
         }
 
-        boolean shouldWrite = !current;
+        boolean shouldWrite = generated && !current;
         Y2Marker.write(this, "RockboxService:shouldWriteDefaultConfig generated="
                 + generated + " current=" + current + " targetVersion="
                 + Y2_CONFIG_VERSION + " shouldWrite=" + shouldWrite);
@@ -467,7 +471,7 @@ public class RockboxService extends Service
             strm.write("start in screen: root\n");
             strm.write("default browser: database\n");
             strm.write("database scan paths: /storage/sdcard1/Music:/storage/sdcard0/Music:/sdcard/Music:/sdcard\n");
-            strm.write("tagcache_autoupdate: on\n");
+            strm.write("tagcache_autoupdate: off\n");
             strm.write("max files in playlist: 32000\n");
             strm.write("max files in dir: 10000\n");
             strm.write("start directory: " + chooseStartDirectory() + "\n");
@@ -642,6 +646,39 @@ public class RockboxService extends Service
                 + " databaseFiles=" + databaseFiles
                 + " complete=" + complete);
         Y2Marker.write(this, "DatabaseGuard: action=allow reason=root-startup-no-auto-database");
+    }
+
+    private void cleanEmptyDatabaseTemp() {
+        File rbDir = new File(Environment.getExternalStorageDirectory(), ".rockbox");
+        File tmp = new File(rbDir, "database_tmp.tcd");
+        if (!tmp.exists()) {
+            Y2Marker.write(this, "DatabaseGuard: action=none reason=temp-missing");
+            return;
+        }
+        long size = tmp.length();
+        if (size > 12L) {
+            Y2Marker.write(this, "DatabaseGuard: action=preserve reason=recoverable-payload"
+                    + " tmpSize=" + size);
+            return;
+        }
+        boolean deleted = tmp.delete();
+        Y2Marker.write(this, "DatabaseGuard: action=delete-empty-temp"
+                + " tmpSize=" + size + " deleted=" + deleted);
+    }
+
+    private void scheduleHealthyProcessMarker() {
+        new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (RockboxService.getInstance() == RockboxService.this
+                        && RockboxService.this.isRockboxRunning()) {
+                    Y2BootState.markRockboxProcessHealthy(
+                            RockboxService.this, "native-main-alive-20s");
+                    Y2Marker.writeDebugSnapshot(
+                            RockboxService.this, "RockboxService:healthy-20s");
+                }
+            }
+        }, 20000L);
     }
 
     private void logConfigState(File config) {

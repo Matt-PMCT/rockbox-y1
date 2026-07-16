@@ -82,6 +82,12 @@ public class Y2FirmwareHomeActivity extends Activity {
         }
 
         if (Y2BootState.BOOT_ROCKBOX.equals(route)) {
+            if (Y2BootState.isRockboxRelaunchBlocked(this)) {
+                Y2Marker.write(this,
+                        "FirmwareHome:hold black shield reason=rapid-relaunch-blocked "
+                        + Y2BootState.describe(this));
+                return;
+            }
             if (isStorageReady()) {
                 sendFirmwareRoute(route);
             } else {

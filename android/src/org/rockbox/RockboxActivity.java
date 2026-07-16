@@ -48,6 +48,13 @@ public class RockboxActivity extends Activity
             finish();
             return;
         }
+        if (!Y2BootState.beginRockboxProcessLaunch(this, "RockboxActivity:onCreate")) {
+            Y2Marker.write(this, "RockboxActivity:finish blocked by rapid relaunch guard "
+                    + Y2BootState.describe(this));
+            super.onCreate(savedInstanceState);
+            finish();
+            return;
+        }
         Y2Marker.write(this, "RockboxActivity:onCreate start "
                 + Y2BootState.describe(this));
         super.onCreate(savedInstanceState);
@@ -71,11 +78,27 @@ public class RockboxActivity extends Activity
                 + " isDirectory=" + storageDir.isDirectory()
                 + " canRead=" + storageDir.canRead()
                 + " canWrite=" + storageDir.canWrite());
-        if (Environment.MEDIA_MOUNTED.equals(state)
+        boolean primaryReady = Environment.MEDIA_MOUNTED.equals(state)
                 && storageDir.exists()
                 && storageDir.isDirectory()
                 && storageDir.canRead()
-                && storageDir.canWrite()) {
+                && storageDir.canWrite();
+        boolean pendingUsbReturn = Y2BootState.isUsbReturnPending(this);
+        boolean quietReturn = !pendingUsbReturn
+                || (Y2BootState.isLatestStorageEventReturnCandidate(this)
+                && Y2BootState.storageEventAgeMs(this) >= 5000L);
+        boolean secondaryReady = !Y2BootState.isSecondaryStorageExpected(this)
+                || new File("/storage/sdcard1").canRead()
+                || attempt >= 15;
+        Y2Marker.write(this, "RockboxActivity:storageGate"
+                + " pendingUsbReturn=" + pendingUsbReturn
+                + " quietReturn=" + quietReturn
+                + " storageEventAgeMs=" + Y2BootState.storageEventAgeMs(this)
+                + " secondaryExpected=" + Y2BootState.isSecondaryStorageExpected(this)
+                + " secondaryReady=" + secondaryReady);
+        if (primaryReady && quietReturn && secondaryReady) {
+            if (pendingUsbReturn)
+                Y2BootState.completeUsbStorageReturn(this, "activity-storage-gate");
             startRockboxService();
         } else if (attempt < MAX_ATTEMPTS - 1) {
             new Handler().postDelayed(new Runnable() {
@@ -178,6 +201,21 @@ public class RockboxActivity extends Activity
             s.setActivity(set ? this : null);
     }
 
+    @Override
+    protected void onNewIntent(Intent intent)
+    {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (Y2BootState.isUsbReturnPending(this)
+                && Y2BootState.isLatestStorageEventReturnCandidate(this)
+                && Y2BootState.storageEventAgeMs(this) >= 5000L) {
+            Y2BootState.completeUsbStorageReturn(this,
+                    "existing-activity-stable-storage-reassert");
+        }
+        Y2Marker.write(this, "RockboxActivity:onNewIntent "
+                + Y2BootState.describe(this));
+    }
+
     public void onResume()
     {
         super.onResume();
@@ -199,7 +237,7 @@ public class RockboxActivity extends Activity
         /* this will cause the framebuffer's Surface to be destroyed, enabling
          * us to disable drawing */
         setVisible(false);
-        Y2Marker.write(this, "RockboxActivity:onPause no foreground reassert in v25 "
+        Y2Marker.write(this, "RockboxActivity:onPause no foreground reassert in v41 "
                 + Y2BootState.describe(this));
     }
     
@@ -209,7 +247,7 @@ public class RockboxActivity extends Activity
         super.onStop();
         Y2Marker.write(this, "RockboxActivity:onStop " + Y2BootState.describe(this));
         setServiceActivity(false);
-        Y2Marker.write(this, "RockboxActivity:onStop no foreground reassert in v25 "
+        Y2Marker.write(this, "RockboxActivity:onStop no foreground reassert in v41 "
                 + Y2BootState.describe(this));
     }
     
