@@ -13,7 +13,6 @@ public class Y2BootLaunchService extends Service {
     private static final long REASSERT_DELAY_MS = 1000L;
     private static final long REASSERT_DEBOUNCE_MS = 5000L;
     private static long lastReassertRequestAt = 0L;
-    private static long lastLaunchAt = 0L;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
 
@@ -91,23 +90,7 @@ public class Y2BootLaunchService extends Service {
 
     private void launchRockbox(String reason) {
         RockboxService service = RockboxService.getInstance();
-        if (service != null && service.isRockboxRunning()
-                && service.getActivity() != null) {
-            Y2Marker.write(this,
-                    "Y2BootLaunchService:skip launch reason=" + reason
-                    + " already-active");
-            stopSelf();
-            return;
-        }
-        long now = System.currentTimeMillis();
-        if (now - lastLaunchAt < REASSERT_DEBOUNCE_MS) {
-            Y2Marker.write(this,
-                    "Y2BootLaunchService:skip launch reason=" + reason
-                    + " duplicate deltaMs=" + (now - lastLaunchAt));
-            stopSelf();
-            return;
-        }
-        lastLaunchAt = now;
+        boolean foregroundExisting = service != null && service.isRockboxRunning();
         if (!Y2BootState.canLaunchRockbox(this, reason)) {
             Y2Marker.write(this, "Y2BootLaunchService:deny launch reason="
                     + reason + " " + Y2BootState.describe(this));
@@ -115,12 +98,15 @@ public class Y2BootLaunchService extends Service {
             return;
         }
         Y2BootState.prepareRockboxLaunch(this, reason);
-        Y2SystemControl.suppressStockForRockbox(this, reason);
-        Y2Marker.write(this, "Y2BootLaunchService:launchRockbox reason=" + reason);
+        Y2Marker.write(this, "Y2BootLaunchService:launchRockbox reason=" + reason
+                + " foregroundExisting=" + foregroundExisting);
         Intent activity = new Intent(this, RockboxActivity.class);
-        activity.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        activity.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                | Intent.FLAG_ACTIVITY_CLEAR_TOP
+                | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         startActivity(activity);
-        Y2SystemControl.requestRockboxForeground(this, reason);
+        Y2Marker.write(this, "Y2BootLaunchService:foreground-requested reason=" + reason
+                + " foregroundExisting=" + foregroundExisting);
         stopSelf();
     }
 

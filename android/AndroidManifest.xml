@@ -37,6 +37,20 @@
 			android:screenOrientation="landscape"
 			android:configChanges="orientation|keyboardHidden" />
 
+		<activity android:name=".Y2FirmwareHomeActivity"
+			android:launchMode="singleTask"
+			android:label="Y2 Firmware Route"
+			android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen"
+			android:screenOrientation="landscape"
+			android:excludeFromRecents="true"
+			android:configChanges="orientation|keyboardHidden">
+			<intent-filter android:priority="1000">
+				<action android:name="android.intent.action.MAIN" />
+				<category android:name="android.intent.category.HOME" />
+				<category android:name="android.intent.category.DEFAULT" />
+			</intent-filter>
+		</activity>
+
 		<service android:name=".RockboxService">
 			<intent-filter>
 				<action android:name="android.intent.action.MAIN" />
@@ -73,6 +87,7 @@
 				<action android:name="android.intent.action.MEDIA_SCANNER_FINISHED" />
 				<action android:name="android.intent.action.MEDIA_UNMOUNTED" />
 				<action android:name="android.intent.action.MEDIA_EJECT" />
+				<action android:name="android.intent.action.MEDIA_SHARED" />
 				<data android:scheme="file" />
 			</intent-filter>
 			<intent-filter>

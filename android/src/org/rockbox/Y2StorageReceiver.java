@@ -16,13 +16,31 @@ public class Y2StorageReceiver extends BroadcastReceiver {
 
         if (Intent.ACTION_MEDIA_MOUNTED.equals(action)
                 || Intent.ACTION_MEDIA_SCANNER_FINISHED.equals(action)
-                || Intent.ACTION_MEDIA_UNMOUNTED.equals(action)
-                || Intent.ACTION_MEDIA_EJECT.equals(action)
-                || "android.intent.action.UMS_CONNECTED".equals(action)
                 || "android.intent.action.UMS_DISCONNECTED".equals(action)) {
             Y2BootState.noteUsbStorageWindow(context, action);
+            if (!Y2BootState.canLaunchRockbox(context, "storage-mounted-reassert")) {
+                Y2Marker.write(context,
+                        "Y2StorageReceiver:skip reassert reason=route-not-rockbox "
+                        + Y2BootState.describe(context));
+                return;
+            }
+
+            Intent service = new Intent(context, Y2BootLaunchService.class);
+            service.setAction(Y2BootLaunchService.ACTION_REASSERT_ROCKBOX);
+            context.startService(service);
             Y2Marker.write(context,
-                    "Y2StorageReceiver:skip reassert reason=usb-storage-access "
+                    "Y2StorageReceiver:requested reassert reason=storage-mounted "
+                    + Y2BootState.describe(context));
+            return;
+        }
+
+        if (Intent.ACTION_MEDIA_UNMOUNTED.equals(action)
+                || Intent.ACTION_MEDIA_EJECT.equals(action)
+                || "android.intent.action.MEDIA_SHARED".equals(action)
+                || "android.intent.action.UMS_CONNECTED".equals(action)) {
+            Y2BootState.noteUsbStorageWindow(context, action);
+            Y2Marker.write(context,
+                    "Y2StorageReceiver:hold for usb-storage reason=" + action + " "
                     + Y2BootState.describe(context));
             return;
         }

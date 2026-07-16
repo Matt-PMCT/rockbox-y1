@@ -118,8 +118,10 @@ public final class Y2BootState {
         long now = SystemClock.elapsedRealtime();
         long lockoutUntil = p.getLong(KEY_STOCK_LOCKOUT_UNTIL_MS, 0L);
         String route = normalizeSelected(p.getString(KEY_SELECTED_ROUTE, selected));
+        String firmwareRoute = Y2FirmwareRouteProperty.read();
         boolean result = BOOT_ROCKBOX.equals(selected)
                 && BOOT_ROCKBOX.equals(route)
+                && BOOT_ROCKBOX.equals(firmwareRoute)
                 && allowed
                 && now >= lockoutUntil;
         Y2Marker.write(context, "RockboxLaunchGuard: "
@@ -127,6 +129,7 @@ public final class Y2BootState {
                 + " reason=" + reason
                 + " selectedFirmware=" + selected
                 + " selectedRoute=" + route
+                + " firmwareRoute=" + firmwareRoute
                 + " rockboxLaunchAllowed=" + allowed
                 + " stockLockoutUntilMs=" + lockoutUntil
                 + " nowMs=" + now

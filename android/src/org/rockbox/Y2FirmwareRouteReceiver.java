@@ -16,15 +16,23 @@ public class Y2FirmwareRouteReceiver extends BroadcastReceiver {
             return;
 
         String route = intent.getStringExtra(EXTRA_ROUTE);
-        Y2Marker.write(context, "FirmwareRoute:received route=" + route);
+        String selectedByRamdisk = Y2FirmwareRouteProperty.read();
+        Y2Marker.write(context, "FirmwareRoute:received route=" + route
+                + " earlyInitRoute=" + selectedByRamdisk);
+        if (selectedByRamdisk.length() == 0 || !selectedByRamdisk.equals(route)) {
+            Y2Marker.write(context,
+                    "FirmwareRoute:ignored route mismatch route=" + route
+                    + " earlyInitRoute=" + selectedByRamdisk);
+            return;
+        }
 
         if (Y2BootState.BOOT_ROCKBOX.equals(route)) {
             Y2BootState.prepareRockboxLaunch(context, "firmware-route");
-            Y2SystemControl.suppressStockForRockbox(context, "firmware-route");
             Intent activity = new Intent(context, RockboxActivity.class);
             activity.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             context.startActivity(activity);
-            Y2Marker.write(context, "FirmwareRoute:started RockboxActivity");
+            Y2Marker.write(context,
+                    "FirmwareRoute:started RockboxActivity stock-hidden-by-firmware-home");
             return;
         }
 
