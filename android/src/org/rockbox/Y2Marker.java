@@ -12,9 +12,9 @@ import java.io.StringWriter;
 import java.util.HashSet;
 
 public final class Y2Marker {
-    private static final String BUILD_VERSION = "42";
-    private static final String MARKER_NAME = "y2_rockbox_v42_boot_scoped_usb_marker.txt";
-    private static final String DEBUG_NAME = "y2_rockbox_v42_boot_scoped_usb_snapshot.txt";
+    private static final String BUILD_VERSION = "43";
+    private static final String MARKER_NAME = "y2_rockbox_v43_stock_power_isolation_marker.txt";
+    private static final String DEBUG_NAME = "y2_rockbox_v43_stock_power_isolation_snapshot.txt";
     private static boolean exceptionHandlerInstalled = false;
 
     private Y2Marker() {
