@@ -26,6 +26,9 @@ public class Y2FirmwareRouteReceiver extends BroadcastReceiver {
             return;
         }
 
+        Y2BootState.beginFirmwareRouteSession(
+                context, route, "FirmwareRoute:validated-broadcast");
+
         if (Y2BootState.BOOT_ROCKBOX.equals(route)) {
             Y2BootState.prepareRockboxLaunch(context, "firmware-route");
             Intent activity = new Intent(context, RockboxActivity.class);

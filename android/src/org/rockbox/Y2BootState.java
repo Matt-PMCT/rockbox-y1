@@ -51,10 +51,18 @@ public final class Y2BootState {
     private static final String KEY_ROCKBOX_PROCESS_BOOT_ID = "rockbox_process_boot_id";
     private static final String KEY_RAPID_ROCKBOX_FAILURES = "rapid_rockbox_failures";
     private static final String KEY_ROCKBOX_RELAUNCH_BLOCKED = "rockbox_relaunch_blocked";
+    private static final String KEY_FIRMWARE_SESSION_BOOT_ID = "firmware_session_boot_id";
+    private static final String KEY_FIRMWARE_SESSION_ROUTE = "firmware_session_route";
+    private static final String KEY_FIRMWARE_SESSION_START_MS = "firmware_session_start_ms";
+    private static final String KEY_FIRMWARE_SESSION_BOOT_WALL_MS =
+            "firmware_session_boot_wall_ms";
+    private static final String KEY_ROCKBOX_USB_SESSION_READY =
+            "rockbox_usb_session_ready";
     private static final long USB_STORAGE_GRACE_MS = 120000L;
     private static final long EXPECTED_EXIT_WINDOW_MS = 120000L;
     private static final long RAPID_FAILURE_WINDOW_MS = 30000L;
     private static final int MAX_RAPID_FAILURES = 2;
+    private static final long BOOT_WALL_TOLERANCE_MS = 5000L;
 
     private Y2BootState() {
     }
@@ -397,6 +405,94 @@ public final class Y2BootState {
                 + " eventElapsedMs=" + now);
     }
 
+    public static void beginFirmwareRouteSession(Context context, String route,
+            String reason) {
+        if (!BOOT_ROCKBOX.equals(route) && !BOOT_STOCK.equals(route)
+                && !BOOT_SETTINGS.equals(route))
+            return;
+
+        SharedPreferences p = prefs(context);
+        long now = SystemClock.elapsedRealtime();
+        long previousStart = p.getLong(KEY_FIRMWARE_SESSION_START_MS, 0L);
+        long bootWall = System.currentTimeMillis() - now;
+        long previousBootWall = p.getLong(KEY_FIRMWARE_SESSION_BOOT_WALL_MS, 0L);
+        String bootId = readBootId();
+        String previousBootId = p.getString(KEY_FIRMWARE_SESSION_BOOT_ID, "");
+        String previousRoute = p.getString(KEY_FIRMWARE_SESSION_ROUTE, "");
+        boolean sameBoot;
+        if (bootId.length() > 0 && previousBootId.length() > 0)
+            sameBoot = bootId.equals(previousBootId);
+        else
+            sameBoot = previousStart > 0L && now >= previousStart
+                    && previousBootWall > 0L
+                    && Math.abs(bootWall - previousBootWall)
+                    <= BOOT_WALL_TOLERANCE_MS;
+
+        if (sameBoot && route.equals(previousRoute))
+            return;
+
+        p.edit()
+                .putString(KEY_FIRMWARE_SESSION_BOOT_ID, bootId)
+                .putString(KEY_FIRMWARE_SESSION_ROUTE, route)
+                .putLong(KEY_FIRMWARE_SESSION_START_MS, now)
+                .putLong(KEY_FIRMWARE_SESSION_BOOT_WALL_MS, bootWall)
+                .putString(KEY_STORAGE_EVENT_ACTION, "firmware-session-reset")
+                .putLong(KEY_STORAGE_EVENT_ELAPSED_MS, now)
+                .putBoolean(KEY_STORAGE_RETURN_CANDIDATE, false)
+                .putBoolean(KEY_SECONDARY_STORAGE_EXPECTED, false)
+                .putBoolean(KEY_USB_RETURN_PENDING, false)
+                .putBoolean(KEY_EXPECTED_ROCKBOX_EXIT, false)
+                .putLong(KEY_EXPECTED_ROCKBOX_EXIT_AT_MS, 0L)
+                .putBoolean(KEY_ROCKBOX_USB_SESSION_READY, false)
+                .commit();
+        Y2Marker.write(context, "BootState:beginFirmwareRouteSession"
+                + " route=" + route
+                + " previousRoute=" + previousRoute
+                + " sameBoot=" + sameBoot
+                + " reason=" + reason
+                + " action=clear-stale-usb-return");
+    }
+
+    public static void markRockboxUsbSessionReady(Context context, String reason) {
+        if (!BOOT_ROCKBOX.equals(Y2FirmwareRouteProperty.read())) {
+            Y2Marker.write(context, "BootState:ignoreUsbSessionReady non-rockbox"
+                    + " reason=" + reason);
+            return;
+        }
+        prefs(context).edit()
+                .putBoolean(KEY_ROCKBOX_USB_SESSION_READY, true)
+                .commit();
+        Y2Marker.write(context, "BootState:rockboxUsbSessionReady reason=" + reason);
+    }
+
+    public static boolean isRockboxUsbSessionReady(Context context) {
+        if (!BOOT_ROCKBOX.equals(Y2FirmwareRouteProperty.read()))
+            return false;
+        SharedPreferences p = prefs(context);
+        if (!BOOT_ROCKBOX.equals(
+                p.getString(KEY_FIRMWARE_SESSION_ROUTE, "")))
+            return false;
+        String bootId = readBootId();
+        String sessionBootId = p.getString(KEY_FIRMWARE_SESSION_BOOT_ID, "");
+        long sessionStart = p.getLong(KEY_FIRMWARE_SESSION_START_MS, 0L);
+        if (sessionStart <= 0L || SystemClock.elapsedRealtime() < sessionStart)
+            return false;
+        if (bootId.length() > 0 && sessionBootId.length() > 0) {
+            if (!bootId.equals(sessionBootId))
+                return false;
+        } else {
+            long bootWall = System.currentTimeMillis()
+                    - SystemClock.elapsedRealtime();
+            long sessionBootWall = p.getLong(
+                    KEY_FIRMWARE_SESSION_BOOT_WALL_MS, 0L);
+            if (sessionBootWall <= 0L
+                    || Math.abs(bootWall - sessionBootWall)
+                    > BOOT_WALL_TOLERANCE_MS)
+                return false;
+        }
+        return p.getBoolean(KEY_ROCKBOX_USB_SESSION_READY, false);
+    }
+
     public static void noteExpectedRockboxExit(Context context, String reason) {
         long now = SystemClock.elapsedRealtime();
         prefs(context).edit()
@@ -409,7 +505,8 @@ public final class Y2BootState {
     }
 
     public static boolean isUsbReturnPending(Context context) {
-        return prefs(context).getBoolean(KEY_USB_RETURN_PENDING, false);
+        return isRockboxUsbSessionReady(context)
+                && prefs(context).getBoolean(KEY_USB_RETURN_PENDING, false);
     }
 
     public static boolean isLatestStorageEventReturnCandidate(Context context) {
@@ -599,6 +696,7 @@ public final class Y2BootState {
                 + " usbReturnPending=" + isUsbReturnPending(context)
                 + " storageAction=" + getLastStorageEventAction(context)
                 + " storageReturnCandidate=" + isLatestStorageEventReturnCandidate(context)
+                + " rockboxUsbSessionReady=" + isRockboxUsbSessionReady(context)
                 + " rapidRockboxFailures="
                 + prefs(context).getInt(KEY_RAPID_ROCKBOX_FAILURES, 0)
                 + " relaunchBlocked="

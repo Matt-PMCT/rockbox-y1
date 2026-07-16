@@ -370,6 +370,8 @@ public class RockboxService extends Service
                 putResult(RESULT_INVOKING_MAIN);
 
                 Y2Marker.write(RockboxService.this, "RockboxService:native main begin");
+                Y2BootState.markRockboxUsbSessionReady(
+                        RockboxService.this, "native-main-begin");
                 scheduleHealthyProcessMarker();
                 main();
                 Y2Marker.write(RockboxService.this, "RockboxService:native main returned");

@@ -10,12 +10,23 @@ public class Y2StorageReceiver extends BroadcastReceiver {
     public void onReceive(Context context, Intent intent) {
         Y2Marker.installUncaughtExceptionHandler();
         String action = intent == null ? "null" : intent.getAction();
+        String route = Y2FirmwareRouteProperty.read();
+        if (!Y2BootState.BOOT_ROCKBOX.equals(route))
+            return;
+
         Y2Marker.write(context, "Y2StorageReceiver:onReceive action=" + action
                 + " state=" + Environment.getExternalStorageState()
+                + " route=" + route
                 + " " + Y2BootState.describe(context));
 
         if (Intent.ACTION_MEDIA_MOUNTED.equals(action)
                 || Intent.ACTION_MEDIA_SCANNER_FINISHED.equals(action)) {
+            if (!Y2BootState.isUsbReturnPending(context)) {
+                Y2Marker.write(context,
+                        "Y2StorageReceiver:ignore mounted event without USB return"
+                        + " action=" + action);
+                return;
+            }
             Y2BootState.noteUsbStorageWindow(context, action);
             Y2BootState.noteStorageEvent(context, action, true);
             if (!Y2BootState.canLaunchRockbox(context, "storage-mounted-reassert")) {
@@ -34,16 +45,32 @@ public class Y2StorageReceiver extends BroadcastReceiver {
             return;
         }
 
+        if ("android.intent.action.UMS_DISCONNECTED".equals(action)) {
+            Y2Marker.write(context,
+                    "Y2StorageReceiver:neutral UMS_DISCONNECTED"
+                    + " pending=" + Y2BootState.isUsbReturnPending(context)
+                    + " returnCandidate="
+                    + Y2BootState.isLatestStorageEventReturnCandidate(context));
+            return;
+        }
+
         if (Intent.ACTION_MEDIA_UNMOUNTED.equals(action)
                 || Intent.ACTION_MEDIA_EJECT.equals(action)
                 || "android.intent.action.MEDIA_SHARED".equals(action)
-                || "android.intent.action.UMS_CONNECTED".equals(action)
-                || "android.intent.action.UMS_DISCONNECTED".equals(action)) {
+                || "android.intent.action.UMS_CONNECTED".equals(action)) {
+            boolean mediaExport = Intent.ACTION_MEDIA_UNMOUNTED.equals(action)
+                    || Intent.ACTION_MEDIA_EJECT.equals(action)
+                    || "android.intent.action.MEDIA_SHARED".equals(action);
+            if (mediaExport && !Y2BootState.isRockboxUsbSessionReady(context)
+                    && !Y2BootState.isUsbReturnPending(context)) {
+                Y2Marker.write(context,
+                        "Y2StorageReceiver:ignore media hold before Rockbox session"
+                        + " action=" + action);
+                return;
+            }
             Y2BootState.noteUsbStorageWindow(context, action);
             Y2BootState.noteStorageEvent(context, action, false);
-            if (Intent.ACTION_MEDIA_UNMOUNTED.equals(action)
-                    || Intent.ACTION_MEDIA_EJECT.equals(action)
-                    || "android.intent.action.MEDIA_SHARED".equals(action)) {
+            if (mediaExport) {
                 Y2BootState.noteExpectedRockboxExit(context, action);
             }
             Intent cancel = new Intent(context, Y2BootLaunchService.class);

@@ -45,8 +45,10 @@ public class Y2FirmwareHomeActivity extends Activity {
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         getWindow().setFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN,
                 WindowManager.LayoutParams.FLAG_FULLSCREEN);
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
-                | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON);
+        if (!Y2BootState.BOOT_STOCK.equals(Y2FirmwareRouteProperty.read())) {
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
+                    | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON);
+        }
 
         View shield = new View(this);
         shield.setBackgroundColor(Color.BLACK);
@@ -71,6 +73,8 @@ public class Y2FirmwareHomeActivity extends Activity {
 
     private void dispatchSelectedRoute() {
         String route = Y2FirmwareRouteProperty.read();
+        Y2BootState.beginFirmwareRouteSession(
+                this, route, "FirmwareHome:dispatchSelectedRoute");
         if (Y2BootState.BOOT_STOCK.equals(route)) {
             launchStock();
             return;
