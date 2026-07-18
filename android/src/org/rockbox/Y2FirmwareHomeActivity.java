@@ -45,7 +45,10 @@ public class Y2FirmwareHomeActivity extends Activity {
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         getWindow().setFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN,
                 WindowManager.LayoutParams.FLAG_FULLSCREEN);
-        clearWakeWindowFlags("onCreate");
+        if (!Y2BootState.BOOT_STOCK.equals(Y2FirmwareRouteProperty.read())) {
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
+                    | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON);
+        }
 
         View shield = new View(this);
         shield.setBackgroundColor(Color.BLACK);
@@ -56,7 +59,6 @@ public class Y2FirmwareHomeActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        clearWakeWindowFlags("onResume");
         Y2Marker.write(this, "FirmwareHome:onResume");
         handler.removeCallbacks(routePoll);
         handler.post(routePoll);
@@ -65,7 +67,6 @@ public class Y2FirmwareHomeActivity extends Activity {
     @Override
     protected void onPause() {
         handler.removeCallbacks(routePoll);
-        clearWakeWindowFlags("onPause");
         Y2Marker.write(this, "FirmwareHome:onPause");
         super.onPause();
     }
@@ -107,13 +108,6 @@ public class Y2FirmwareHomeActivity extends Activity {
     }
 
     private void launchStock() {
-        clearWakeWindowFlags("launchStock");
-        Y2BootState.blockRockboxLaunch(
-                this, Y2BootState.BOOT_STOCK, "firmware-home-stock");
-        boolean bootLaunchStopped = stopService(
-                new Intent(this, Y2BootLaunchService.class));
-        Y2Marker.write(this, "FirmwareHome:stock isolation"
-                + " bootLaunchServiceStopped=" + bootLaunchStopped);
         if (!allowDispatch(Y2BootState.BOOT_STOCK)) {
             handler.postDelayed(routePoll, POLL_MS);
             return;
@@ -126,10 +120,6 @@ public class Y2FirmwareHomeActivity extends Activity {
                     | Intent.FLAG_ACTIVITY_CLEAR_TOP);
             startActivity(stock);
             Y2Marker.write(this, "FirmwareHome:started stock SplashActivity");
-            boolean rockboxServiceStopped = stopService(
-                    new Intent(this, RockboxService.class));
-            Y2Marker.write(this, "FirmwareHome:stock isolation"
-                    + " rockboxServiceStopped=" + rockboxServiceStopped);
             finish();
         } catch (Throwable t) {
             Y2Marker.write(this, "FirmwareHome:stock launch failed", t);
@@ -167,13 +157,6 @@ public class Y2FirmwareHomeActivity extends Activity {
         File directory = Environment.getExternalStorageDirectory();
         return directory != null && directory.isDirectory()
                 && directory.canRead() && directory.canWrite();
-    }
-
-    private void clearWakeWindowFlags(String reason) {
-        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
-                | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
-                | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        Y2Marker.write(this, "FirmwareHome:clear wake window flags reason=" + reason);
     }
 
 }

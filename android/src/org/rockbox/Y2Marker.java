@@ -12,9 +12,9 @@ import java.io.StringWriter;
 import java.util.HashSet;
 
 public final class Y2Marker {
-    private static final String BUILD_VERSION = "43";
-    private static final String MARKER_NAME = "y2_rockbox_v43_stock_power_isolation_marker.txt";
-    private static final String DEBUG_NAME = "y2_rockbox_v43_stock_power_isolation_snapshot.txt";
+    private static final String BUILD_VERSION = "54";
+    private static final String MARKER_NAME = "y2_rockbox_v54_prehome_route_marker.txt";
+    private static final String DEBUG_NAME = "y2_rockbox_v54_prehome_route_snapshot.txt";
     private static boolean exceptionHandlerInstalled = false;
 
     private Y2Marker() {
@@ -118,6 +118,8 @@ public final class Y2Marker {
         HashSet<String> written = new HashSet<String>();
         appendOnce(written, new File("/storage/sdcard0", MARKER_NAME), text);
         appendOnce(written, new File("/sdcard", MARKER_NAME), text);
+        appendOnce(written, new File("/storage/sdcard1", MARKER_NAME), text);
+        appendOnce(written, new File("/mnt/external_sd", MARKER_NAME), text);
 
         File external = Environment.getExternalStorageDirectory();
         if (external != null)
@@ -136,6 +138,8 @@ public final class Y2Marker {
         HashSet<String> written = new HashSet<String>();
         appendOnce(written, new File("/storage/sdcard0", DEBUG_NAME), text);
         appendOnce(written, new File("/sdcard", DEBUG_NAME), text);
+        appendOnce(written, new File("/storage/sdcard1", DEBUG_NAME), text);
+        appendOnce(written, new File("/mnt/external_sd", DEBUG_NAME), text);
 
         File external = Environment.getExternalStorageDirectory();
         if (external != null)

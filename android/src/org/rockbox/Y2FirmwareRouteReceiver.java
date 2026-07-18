@@ -35,7 +35,7 @@ public class Y2FirmwareRouteReceiver extends BroadcastReceiver {
             activity.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             context.startActivity(activity);
             Y2Marker.write(context,
-                    "FirmwareRoute:started RockboxActivity stock-hidden-by-firmware-home");
+                    "FirmwareRoute:started pre-HOME RockboxActivity before guarded stock cleanup");
             return;
         }
 

@@ -61,14 +61,13 @@ public class RockboxActivity extends Activity
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         getWindow().setFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN,
                              WindowManager.LayoutParams.FLAG_FULLSCREEN);
-        clearWakeWindowFlags("onCreate");
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
+                | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON);
         waitForStorageAndInit(0);
         Y2Marker.write(this, "RockboxActivity:onCreate end");
     }
 
     private void waitForStorageAndInit(final int attempt) {
-        if (!ensureRockboxRoute("storage-gate"))
-            return;
         final int MAX_ATTEMPTS = 20;
         final String state = Environment.getExternalStorageState();
         File storageDir = Environment.getExternalStorageDirectory();
@@ -116,8 +115,6 @@ public class RockboxActivity extends Activity
     }
 
     private void startRockboxService() {
-        if (!ensureRockboxRoute("start-service"))
-            return;
         Y2Marker.write(this, "RockboxActivity:startRockboxService");
         Intent intent = new Intent(this, RockboxService.class);
         intent.setAction(Intent.ACTION_MAIN);
@@ -209,8 +206,6 @@ public class RockboxActivity extends Activity
     {
         super.onNewIntent(intent);
         setIntent(intent);
-        if (!ensureRockboxRoute("onNewIntent"))
-            return;
         if (Y2BootState.isUsbReturnPending(this)
                 && Y2BootState.isLatestStorageEventReturnCandidate(this)
                 && Y2BootState.storageEventAgeMs(this) >= 5000L) {
@@ -225,9 +220,8 @@ public class RockboxActivity extends Activity
     {
         super.onResume();
         Y2Marker.write(this, "RockboxActivity:onResume " + Y2BootState.describe(this));
-        if (!ensureRockboxRoute("onResume"))
-            return;
-        clearWakeWindowFlags("onResume");
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
+                | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON);
         setVisible(true);
         setServiceActivity(true);
     }
@@ -238,7 +232,6 @@ public class RockboxActivity extends Activity
     @Override
     protected void onPause() 
     {
-        clearWakeWindowFlags("onPause");
         super.onPause();
         Y2Marker.write(this, "RockboxActivity:onPause " + Y2BootState.describe(this));
         /* this will cause the framebuffer's Surface to be destroyed, enabling
@@ -251,7 +244,6 @@ public class RockboxActivity extends Activity
     @Override
     protected void onStop() 
     {
-        clearWakeWindowFlags("onStop");
         super.onStop();
         Y2Marker.write(this, "RockboxActivity:onStop " + Y2BootState.describe(this));
         setServiceActivity(false);
@@ -262,31 +254,8 @@ public class RockboxActivity extends Activity
     @Override
     protected void onDestroy() 
     {
-        clearWakeWindowFlags("onDestroy");
         super.onDestroy();
         Y2Marker.write(this, "RockboxActivity:onDestroy " + Y2BootState.describe(this));
         setServiceActivity(false);
-    }
-
-    private boolean ensureRockboxRoute(String reason)
-    {
-        if (Y2BootState.canLaunchRockbox(this, "RockboxActivity:" + reason))
-            return true;
-
-        clearWakeWindowFlags("deny-" + reason);
-        setServiceActivity(false);
-        setVisible(false);
-        Y2Marker.write(this, "RockboxActivity:finish route denied reason=" + reason
-                + " " + Y2BootState.describe(this));
-        finish();
-        return false;
-    }
-
-    private void clearWakeWindowFlags(String reason)
-    {
-        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
-                | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
-                | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        Y2Marker.write(this, "RockboxActivity:clear wake window flags reason=" + reason);
     }
 }

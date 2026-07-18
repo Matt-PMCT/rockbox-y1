@@ -43,13 +43,7 @@
 			android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen"
 			android:screenOrientation="landscape"
 			android:excludeFromRecents="true"
-			android:configChanges="orientation|keyboardHidden">
-			<intent-filter android:priority="1000">
-				<action android:name="android.intent.action.MAIN" />
-				<category android:name="android.intent.category.HOME" />
-				<category android:name="android.intent.category.DEFAULT" />
-			</intent-filter>
-		</activity>
+			android:configChanges="orientation|keyboardHidden" />
 
 		<service android:name=".RockboxService">
 			<intent-filter>

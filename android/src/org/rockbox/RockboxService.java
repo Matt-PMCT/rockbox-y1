@@ -185,14 +185,12 @@ public class RockboxService extends Service
 
     public int onStartCommand(Intent intent, int flags, int startId)
     {
-        /* A null intent can only come from an older sticky-service restore.
-         * V43 is deliberately non-sticky so Android cannot resurrect Rockbox
-         * after a stock-route boot. The launch guard still rejects that case. */
+        /* if null, then the service was most likely restarted by android
+         * after getting killed for memory pressure earlier */
         if (intent == null)
             intent = new Intent("org.rockbox.ServiceRestarted");
         doStart(intent);
-        Y2Marker.write(this, "RockboxService:onStartCommand return=START_NOT_STICKY");
-        return START_NOT_STICKY;
+        return START_STICKY;
     }
 
     private void startService()
