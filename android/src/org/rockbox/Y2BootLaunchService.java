@@ -13,7 +13,7 @@ public class Y2BootLaunchService extends Service {
     public static final String ACTION_REASSERT_ROCKBOX = "org.rockbox.y2.REASSERT_ROCKBOX";
     public static final String ACTION_CANCEL_USB_RETURN = "org.rockbox.y2.CANCEL_USB_RETURN";
     private static final long BOOT_LAUNCH_DELAY_MS = 1500L;
-    private static final long REASSERT_SETTLE_DELAY_MS = 5000L;
+    private static final long REASSERT_SETTLE_DELAY_MS = 2000L;
     private static final long STORAGE_RETRY_MS = 1000L;
     private static final int MAX_STORAGE_RETRIES = 10;
 

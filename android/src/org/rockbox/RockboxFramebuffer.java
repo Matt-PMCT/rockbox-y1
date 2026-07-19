@@ -26,6 +26,7 @@ import java.nio.ByteBuffer;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.util.DisplayMetrics;
@@ -54,6 +55,7 @@ public class RockboxFramebuffer extends SurfaceView
     private int surfaceWidth;
     private int surfaceHeight;
     private boolean loggedFirstUpdate;
+    private boolean loggedFirstFullRefresh;
 
     private static final int[] duration_mapping = {
         0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50
@@ -112,6 +114,7 @@ public class RockboxFramebuffer extends SurfaceView
             copyFrame(framebuffer);
             synchronized (holder)
             { /* draw */
+                c.drawColor(Color.BLACK);
                 c.drawBitmap(btm, srcRect, dstRect, null);
             }
             logFirstUpdate("full");
@@ -124,7 +127,14 @@ public class RockboxFramebuffer extends SurfaceView
     private void update(ByteBuffer framebuffer, Rect dirty)
     {
         SurfaceHolder holder = getHolder();         
-        Canvas c = holder.lockCanvas(dirty);
+        /*
+         * The native dirty rectangle is expressed in Rockbox framebuffer
+         * coordinates.  Passing it to SurfaceHolder also clips the Android
+         * canvas, so pixels outside the dirty rectangle can retain the stock
+         * launcher or USB activity after a surface handoff.  Always lock and
+         * post the full surface; the copied bitmap is already a full frame.
+         */
+        Canvas c = holder.lockCanvas();
         
         if (c == null)
 			return;
@@ -143,7 +153,15 @@ public class RockboxFramebuffer extends SurfaceView
             copyFrame(framebuffer);
             synchronized (holder)
             {   /* draw */
+                c.drawColor(Color.BLACK);
                 c.drawBitmap(btm, srcRect, dstRect, null);
+            }
+            if (!loggedFirstFullRefresh) {
+                loggedFirstFullRefresh = true;
+                Y2Marker.write(markerContext,
+                        "RockboxFramebuffer:dirty update promoted to full-surface refresh"
+                        + " dirty=" + dirty.left + "," + dirty.top + "-"
+                        + dirty.right + "," + dirty.bottom);
             }
             logFirstUpdate("rect " + dirty.left + "," + dirty.top + "-"
                     + dirty.right + "," + dirty.bottom);
@@ -293,6 +311,8 @@ public class RockboxFramebuffer extends SurfaceView
         srcRect = new Rect(0, 0, Y2_LCD_WIDTH, Y2_LCD_HEIGHT);
         dstRect = buildDestinationRect(width, height);
         loggedFirstUpdate = false;
+        loggedFirstFullRefresh = false;
+        clearSurface(holder, "surfaceChanged");
         Y2Marker.write(markerContext,
                 "RockboxFramebuffer:surfaceChanged format=" + format
                 + " surface=" + width + "x" + height
@@ -300,6 +320,25 @@ public class RockboxFramebuffer extends SurfaceView
                 + " dst=" + dstRect.left + "," + dstRect.top
                 + "-" + dstRect.right + "," + dstRect.bottom);
         setEnabled(true);
+    }
+
+    private void clearSurface(SurfaceHolder holder, String reason)
+    {
+        Canvas canvas = null;
+        try {
+            canvas = holder.lockCanvas();
+            if (canvas != null)
+                canvas.drawColor(Color.BLACK);
+            Y2Marker.write(markerContext,
+                    "RockboxFramebuffer:surface cleared reason=" + reason
+                    + " surface=" + surfaceWidth + "x" + surfaceHeight);
+        } catch (Throwable t) {
+            Y2Marker.write(markerContext,
+                    "RockboxFramebuffer:surface clear exception reason=" + reason, t);
+        } finally {
+            if (canvas != null)
+                holder.unlockCanvasAndPost(canvas);
+        }
     }
 
     private Rect buildDestinationRect(int width, int height)

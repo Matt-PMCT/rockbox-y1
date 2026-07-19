@@ -36,6 +36,8 @@ import java.io.File;
 
 public class RockboxActivity extends Activity 
 {
+    private static final long USB_RETURN_SETTLE_MS = 2000L;
+
     /** Called when the activity is first created. */
     @Override
     public void onCreate(Bundle savedInstanceState) 
@@ -86,7 +88,7 @@ public class RockboxActivity extends Activity
         boolean pendingUsbReturn = Y2BootState.isUsbReturnPending(this);
         boolean quietReturn = !pendingUsbReturn
                 || (Y2BootState.isLatestStorageEventReturnCandidate(this)
-                && Y2BootState.storageEventAgeMs(this) >= 5000L);
+                && Y2BootState.storageEventAgeMs(this) >= USB_RETURN_SETTLE_MS);
         boolean secondaryReady = !Y2BootState.isSecondaryStorageExpected(this)
                 || new File("/storage/sdcard1").canRead()
                 || attempt >= 15;
@@ -208,7 +210,7 @@ public class RockboxActivity extends Activity
         setIntent(intent);
         if (Y2BootState.isUsbReturnPending(this)
                 && Y2BootState.isLatestStorageEventReturnCandidate(this)
-                && Y2BootState.storageEventAgeMs(this) >= 5000L) {
+                && Y2BootState.storageEventAgeMs(this) >= USB_RETURN_SETTLE_MS) {
             Y2BootState.completeUsbStorageReturn(this,
                     "existing-activity-stable-storage-reassert");
         }
