@@ -439,7 +439,11 @@ simcc () {
 
         # generic ${sdl_config} checker
         sdlccopts=$($sdl --cflags)
-        if $sdl --static-libs > /dev/null 2>&1 ; then
+        if [ "$modelname" = "android" ]; then
+          # The Y2 simulator's rootless SDL setup intentionally provides a
+          # shared library rather than the full static desktop dependency set.
+          sdlldopts=$($sdl --libs)
+        elif $sdl --static-libs > /dev/null 2>&1 ; then
           sdlldopts=$(CC="$CC" $sdl --static-libs)
         else
           echo "Your ${sdl_config} does not know about static libs, falling back to shared library"
@@ -4602,6 +4606,13 @@ uname=`uname`
 
 if [ "yes" = "$simulator" ]; then
   # setup compiler and things for simulator
+  # androidcc() selects an NDK sysroot and Android shared-library flags before
+  # the build type is known. They are invalid once this target is switched to
+  # the native SDL simulator toolchain.
+  if [ "$modelname" = "android" ]; then
+    LDOPTS=""
+    GLOBAL_LDOPTS=""
+  fi
   simcc "sdl-sim"
 
   if [ -d "simdisk" ]; then

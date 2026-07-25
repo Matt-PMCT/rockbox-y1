@@ -59,7 +59,7 @@ import android.util.Log;
 public class RockboxService extends Service
 {
     private static final String Y2_CONFIG_VERSION = "26";
-    private static final String Y2_RESOURCE_VERSION = "22";
+    private static final String Y2_RESOURCE_VERSION = "23";
     private static final String Y2_RESOURCE_MARKER = "y2_resource_version.txt";
     private static final String[] Y2_REQUIRED_RESOURCE_FILES = {
         "themes/iClassic-MOD.cfg",
@@ -69,6 +69,10 @@ public class RockboxService extends Service
         "wps/PodOne.wps",
         "themes/SNAZZ3.cfg",
         "wps/SNAZZ3.wps",
+        "themes/OneBitMono.cfg",
+        "wps/OneBitMono.wps",
+        "wps/OneBitMono.sbs",
+        "wps/OneBitMono/progressbar.bmp",
         "rocks/demos/pictureflow.rock"
     };
 
@@ -375,6 +379,13 @@ public class RockboxService extends Service
                 scheduleHealthyProcessMarker();
                 main();
                 Y2Marker.write(RockboxService.this, "RockboxService:native main returned");
+
+                Intent recovery = new Intent(RockboxService.this,
+                        Y2RouteShieldService.class);
+                recovery.setAction(Y2RouteShieldService.ACTION_NATIVE_EXIT_RECOVERY);
+                startService(recovery);
+                Y2Marker.write(RockboxService.this,
+                        "RockboxService:native-exit recovery handed to route process");
 
                 putResult(RESULT_ROCKBOX_EXIT);
                 Y2Marker.write(RockboxService.this, "RockboxService:RESULT_ROCKBOX_EXIT sent");

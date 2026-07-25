@@ -12,9 +12,9 @@ import java.io.StringWriter;
 import java.util.HashSet;
 
 public final class Y2Marker {
-    private static final String BUILD_VERSION = "54";
-    private static final String MARKER_NAME = "y2_rockbox_v54_prehome_route_marker.txt";
-    private static final String DEBUG_NAME = "y2_rockbox_v54_prehome_route_snapshot.txt";
+    private static final String BUILD_VERSION = "81";
+    private static final String MARKER_NAME = "y2_rockbox_v81_continuous_handoff_marker.txt";
+    private static final String DEBUG_NAME = "y2_rockbox_v81_continuous_handoff_snapshot.txt";
     private static boolean exceptionHandlerInstalled = false;
 
     private Y2Marker() {

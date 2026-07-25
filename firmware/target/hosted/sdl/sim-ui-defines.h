@@ -529,6 +529,13 @@
 #define UI_LCD_POSY                 37
 
 
+#elif defined(ANDROID)
+#define UI_TITLE                    "Y2 Rockbox Simulator"
+#define UI_WIDTH                    LCD_WIDTH
+#define UI_HEIGHT                   LCD_HEIGHT
+#define UI_LCD_POSX                 0
+#define UI_LCD_POSY                 0
+
 #elif defined(SHANLING_Q1)
 #define UI_TITLE                    "Shanling Q1"
 #define UI_WIDTH                    466

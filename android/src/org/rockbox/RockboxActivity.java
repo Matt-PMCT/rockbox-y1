@@ -36,7 +36,8 @@ import java.io.File;
 
 public class RockboxActivity extends Activity 
 {
-    private static final long USB_RETURN_SETTLE_MS = 2000L;
+    private static final long USB_RETURN_SETTLE_MS = 0L;
+    private boolean framebufferAttached;
 
     /** Called when the activity is first created. */
     @Override
@@ -140,18 +141,12 @@ public class RockboxActivity extends Activity
                     Y2Marker.write(RockboxActivity.this,
                             "RockboxActivity:onReceiveResult resultCode=" + resultCode);
                 }
-                RockboxFramebuffer fb;
                 switch (resultCode) {
                     case RockboxService.RESULT_INVOKING_MAIN:
                         if (loadingdialog != null)
                             loadingdialog.dismiss();
-                        Y2Marker.write(RockboxActivity.this,
-                                "RockboxActivity:creating framebuffer before native main display");
-                        fb = new RockboxFramebuffer(RockboxActivity.this);
-                        setContentView(fb);
-                        fb.requestFocus();
-                        Y2Marker.write(RockboxActivity.this,
-                                "RockboxActivity:framebuffer attached before native main display");
+                        attachFramebufferIfNeeded(
+                                "before native main display");
                         break;
                     case RockboxService.RESULT_LIB_LOAD_PROGRESS:
                         if (loadingdialog == null)
@@ -173,13 +168,7 @@ public class RockboxActivity extends Activity
                     case RockboxService.RESULT_SERVICE_RUNNING:
                         if (!unzip) /* defer to RESULT_INVOKING_MAIN */
                         {
-                            Y2Marker.write(RockboxActivity.this,
-                                    "RockboxActivity:creating framebuffer for running service");
-                            fb = new RockboxFramebuffer(RockboxActivity.this);
-                            setContentView(fb);
-                            fb.requestFocus();
-                            Y2Marker.write(RockboxActivity.this,
-                                    "RockboxActivity:framebuffer attached for running service");
+                            attachFramebufferIfNeeded("for running service");
                         }
                         setServiceActivity(true);
                         break;
@@ -194,6 +183,24 @@ public class RockboxActivity extends Activity
         });
         startService(intent);
         Y2Marker.write(this, "RockboxActivity:startService returned");
+    }
+
+    private void attachFramebufferIfNeeded(String reason)
+    {
+        if (framebufferAttached) {
+            Y2Marker.write(this,
+                    "RockboxActivity:framebuffer attach skipped already attached "
+                    + "reason=" + reason);
+            return;
+        }
+        Y2Marker.write(this,
+                "RockboxActivity:creating framebuffer " + reason);
+        RockboxFramebuffer framebuffer = new RockboxFramebuffer(this);
+        setContentView(framebuffer);
+        framebuffer.requestFocus();
+        framebufferAttached = true;
+        Y2Marker.write(this,
+                "RockboxActivity:framebuffer attached " + reason);
     }
 
     private void setServiceActivity(boolean set)
@@ -226,6 +233,29 @@ public class RockboxActivity extends Activity
                 | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON);
         setVisible(true);
         setServiceActivity(true);
+        if (framebufferAttached && Y2BootState.isUsbStorageWindowActive(this)) {
+            new Handler().postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    signalExistingActivityReady();
+                }
+            }, 100L);
+        }
+    }
+
+    private void signalExistingActivityReady() {
+        if (!framebufferAttached || isFinishing())
+            return;
+        try {
+            Intent ready = new Intent(this, Y2RouteShieldService.class);
+            ready.setAction(Y2RouteShieldService.ACTION_ACTIVITY_READY);
+            startService(ready);
+            Y2Marker.write(this,
+                    "RockboxActivity:existing framebuffer signalled to route shield");
+        } catch (Throwable t) {
+            Y2Marker.write(this,
+                    "RockboxActivity:existing framebuffer signal failed", t);
+        }
     }
     
     /* this is also called when the backlight goes off,

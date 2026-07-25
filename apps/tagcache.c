@@ -63,7 +63,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <ctype.h>
-#ifdef APPLICATION
+#if defined(APPLICATION) || defined(SIMULATOR)
 #include <unistd.h> /* readlink() */
 #include <limits.h> /* PATH_MAX */
 #include <libgen.h>
@@ -4959,7 +4959,11 @@ static bool check_dir(const char *dirname, int add_files)
     const char *pl_dir = PLAYLIST_CATALOG_DEFAULT_DIR;
     if (global_settings.playlist_catalog_dir[0] != '\0')
         pl_dir = (const char*)global_settings.playlist_catalog_dir;
+#ifdef APPLICATION
     handle_special_dirs(pl_dir, 0, playlist_dir, sizeof(playlist_dir));
+#else
+    strlcpy(playlist_dir, pl_dir, sizeof(playlist_dir));
+#endif
     pl_dir = playlist_dir;
 
     /* Recursively scan the dir. */

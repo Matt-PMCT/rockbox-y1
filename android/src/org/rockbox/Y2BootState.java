@@ -23,6 +23,8 @@ public final class Y2BootState {
     private static final String KEY_BOOT_ELAPSED_MS = "boot_elapsed_ms";
     private static final String KEY_FIRST_CHOICE_MADE = "first_choice_made";
     private static final String KEY_NO_BUTTON_ACTION = "no_button_action";
+    private static final String KEY_VOLUME_UP_ACTION = "volume_up_action";
+    private static final String KEY_VOLUME_DOWN_ACTION = "volume_down_action";
     private static final String KEY_MENU_ACTION = "menu_action";
     private static final String KEY_CENTER_ACTION = "center_action";
     private static final String KEY_LEFT_ACTION = "left_action";
@@ -150,10 +152,11 @@ public final class Y2BootState {
         long now = SystemClock.elapsedRealtime();
         long lockoutUntil = p.getLong(KEY_STOCK_LOCKOUT_UNTIL_MS, 0L);
         String route = normalizeSelected(p.getString(KEY_SELECTED_ROUTE, selected));
-        String firmwareRoute = Y2FirmwareRouteProperty.read();
+        String physicalRoute = Y2FirmwareRouteProperty.read();
+        String effectiveRoute = getCurrentFirmwareRoute(context);
         boolean result = BOOT_ROCKBOX.equals(selected)
                 && BOOT_ROCKBOX.equals(route)
-                && BOOT_ROCKBOX.equals(firmwareRoute)
+                && BOOT_ROCKBOX.equals(effectiveRoute)
                 && allowed
                 && now >= lockoutUntil;
         Y2Marker.write(context, "RockboxLaunchGuard: "
@@ -161,7 +164,8 @@ public final class Y2BootState {
                 + " reason=" + reason
                 + " selectedFirmware=" + selected
                 + " selectedRoute=" + route
-                + " firmwareRoute=" + firmwareRoute
+                + " physicalRoute=" + physicalRoute
+                + " effectiveRoute=" + effectiveRoute
                 + " rockboxLaunchAllowed=" + allowed
                 + " stockLockoutUntilMs=" + lockoutUntil
                 + " nowMs=" + now
@@ -204,17 +208,19 @@ public final class Y2BootState {
         editor.commit();
     }
 
-    public static void ensureV25Defaults(Context context) {
+    public static void ensureV26Defaults(Context context) {
         SharedPreferences p = prefs(context);
         SharedPreferences.Editor editor = p.edit();
         boolean changed = false;
         int settingsVersion = p.getInt(KEY_SETTINGS_VERSION, 0);
-        if (settingsVersion < 25) {
-            editor.putInt(KEY_SETTINGS_VERSION, 25)
+        if (settingsVersion < 26) {
+            editor.putInt(KEY_SETTINGS_VERSION, 26)
                     .putString(KEY_DEFAULT_BOOT, BOOT_ROCKBOX)
                     .putString(KEY_SELECTED_FIRMWARE, SELECT_UNSET)
                     .putBoolean(KEY_FIRST_CHOICE_MADE, true)
                     .putString(KEY_NO_BUTTON_ACTION, BOOT_ROCKBOX)
+                    .putString(KEY_VOLUME_UP_ACTION, BOOT_STOCK)
+                    .putString(KEY_VOLUME_DOWN_ACTION, BOOT_SETTINGS)
                     .putString(KEY_MENU_ACTION, BOOT_STOCK)
                     .putString(KEY_CENTER_ACTION, BOOT_SETTINGS)
                     .putString(KEY_LEFT_ACTION, BOOT_DEFAULT)
@@ -230,6 +236,14 @@ public final class Y2BootState {
         }
         if (!p.contains(KEY_NO_BUTTON_ACTION)) {
             editor.putString(KEY_NO_BUTTON_ACTION, BOOT_ROCKBOX);
+            changed = true;
+        }
+        if (!p.contains(KEY_VOLUME_UP_ACTION)) {
+            editor.putString(KEY_VOLUME_UP_ACTION, BOOT_STOCK);
+            changed = true;
+        }
+        if (!p.contains(KEY_VOLUME_DOWN_ACTION)) {
+            editor.putString(KEY_VOLUME_DOWN_ACTION, BOOT_SETTINGS);
             changed = true;
         }
         if (!p.contains(KEY_MENU_ACTION)) {
@@ -268,6 +282,10 @@ public final class Y2BootState {
             editor.commit();
     }
 
+    public static void ensureV25Defaults(Context context) {
+        ensureV26Defaults(context);
+    }
+
     public static void ensureV24Defaults(Context context) {
         ensureV25Defaults(context);
     }
@@ -285,8 +303,31 @@ public final class Y2BootState {
     }
 
     public static String getNoButtonAction(Context context) {
-        ensureV25Defaults(context);
+        ensureV26Defaults(context);
         return normalizeAction(prefs(context).getString(KEY_NO_BUTTON_ACTION, BOOT_ROCKBOX), false);
+    }
+
+    public static String getVolumeUpAction(Context context) {
+        ensureV26Defaults(context);
+        return normalizeAction(prefs(context).getString(KEY_VOLUME_UP_ACTION, BOOT_STOCK), false);
+    }
+
+    public static String getVolumeDownAction(Context context) {
+        ensureV26Defaults(context);
+        return normalizeAction(prefs(context).getString(KEY_VOLUME_DOWN_ACTION, BOOT_SETTINGS), false);
+    }
+
+    public static void setVolumeBootActions(Context context, String noButton,
+            String volumeUp, String volumeDown) {
+        String normalizedNoButton = normalizeAction(noButton, false);
+        prefs(context).edit()
+                .putString(KEY_NO_BUTTON_ACTION, normalizedNoButton)
+                .putString(KEY_VOLUME_UP_ACTION, normalizeAction(volumeUp, false))
+                .putString(KEY_VOLUME_DOWN_ACTION, normalizeAction(volumeDown, false))
+                .putString(KEY_DEFAULT_BOOT, defaultBootForAction(normalizedNoButton,
+                        getDefaultBoot(context)))
+                .putBoolean(KEY_FIRST_CHOICE_MADE, true)
+                .commit();
     }
 
     public static String getMenuAction(Context context) {
@@ -443,6 +484,9 @@ public final class Y2BootState {
                 .putBoolean(KEY_USB_RETURN_PENDING, false)
                 .putBoolean(KEY_EXPECTED_ROCKBOX_EXIT, false)
                 .putLong(KEY_EXPECTED_ROCKBOX_EXIT_AT_MS, 0L)
+                .putLong(KEY_USB_STORAGE_GRACE_UNTIL_MS, 0L)
+                .putBoolean(KEY_BOOT_SETTINGS_ACTIVE, false)
+                .putBoolean(KEY_BOOT_KEY_CAPTURE_ACTIVE, false)
                 .putBoolean(KEY_ROCKBOX_USB_SESSION_READY, false)
                 .commit();
         Y2Marker.write(context, "BootState:beginFirmwareRouteSession"
@@ -453,8 +497,42 @@ public final class Y2BootState {
                 + " action=clear-stale-usb-return");
     }
 
+    /**
+     * Returns the authenticated, user-mapped route for this boot.  The init
+     * property identifies only the physical LK/ramdisk path; it must not be
+     * reused as the effective destination after Boot Settings remaps it.
+     */
+    public static String getCurrentFirmwareRoute(Context context) {
+        SharedPreferences p = prefs(context);
+        if (!isCurrentFirmwareSession(p))
+            return SELECT_UNSET;
+        return normalizeSelected(p.getString(
+                KEY_FIRMWARE_SESSION_ROUTE, SELECT_UNSET));
+    }
+
+    public static boolean isCurrentFirmwareRoute(Context context, String route) {
+        return normalizeSelected(route).equals(getCurrentFirmwareRoute(context));
+    }
+
+    private static boolean isCurrentFirmwareSession(SharedPreferences p) {
+        long now = SystemClock.elapsedRealtime();
+        long sessionStart = p.getLong(KEY_FIRMWARE_SESSION_START_MS, 0L);
+        if (sessionStart <= 0L || now < sessionStart)
+            return false;
+
+        String bootId = readBootId();
+        String sessionBootId = p.getString(KEY_FIRMWARE_SESSION_BOOT_ID, "");
+        if (bootId.length() > 0 && sessionBootId.length() > 0)
+            return bootId.equals(sessionBootId);
+
+        long bootWall = System.currentTimeMillis() - now;
+        long sessionBootWall = p.getLong(KEY_FIRMWARE_SESSION_BOOT_WALL_MS, 0L);
+        return sessionBootWall > 0L
+                && Math.abs(bootWall - sessionBootWall) <= BOOT_WALL_TOLERANCE_MS;
+    }
+
     public static void markRockboxUsbSessionReady(Context context, String reason) {
-        if (!BOOT_ROCKBOX.equals(Y2FirmwareRouteProperty.read())) {
+        if (!isCurrentFirmwareRoute(context, BOOT_ROCKBOX)) {
             Y2Marker.write(context, "BootState:ignoreUsbSessionReady non-rockbox"
                     + " reason=" + reason);
             return;
@@ -466,31 +544,9 @@ public final class Y2BootState {
     }
 
     public static boolean isRockboxUsbSessionReady(Context context) {
-        if (!BOOT_ROCKBOX.equals(Y2FirmwareRouteProperty.read()))
-            return false;
         SharedPreferences p = prefs(context);
-        if (!BOOT_ROCKBOX.equals(
-                p.getString(KEY_FIRMWARE_SESSION_ROUTE, "")))
-            return false;
-        String bootId = readBootId();
-        String sessionBootId = p.getString(KEY_FIRMWARE_SESSION_BOOT_ID, "");
-        long sessionStart = p.getLong(KEY_FIRMWARE_SESSION_START_MS, 0L);
-        if (sessionStart <= 0L || SystemClock.elapsedRealtime() < sessionStart)
-            return false;
-        if (bootId.length() > 0 && sessionBootId.length() > 0) {
-            if (!bootId.equals(sessionBootId))
-                return false;
-        } else {
-            long bootWall = System.currentTimeMillis()
-                    - SystemClock.elapsedRealtime();
-            long sessionBootWall = p.getLong(
-                    KEY_FIRMWARE_SESSION_BOOT_WALL_MS, 0L);
-            if (sessionBootWall <= 0L
-                    || Math.abs(bootWall - sessionBootWall)
-                    > BOOT_WALL_TOLERANCE_MS)
-                return false;
-        }
-        return p.getBoolean(KEY_ROCKBOX_USB_SESSION_READY, false);
+        return isCurrentFirmwareRoute(context, BOOT_ROCKBOX)
+                && p.getBoolean(KEY_ROCKBOX_USB_SESSION_READY, false);
     }
 
     public static void noteExpectedRockboxExit(Context context, String reason) {
@@ -534,6 +590,7 @@ public final class Y2BootState {
                 .putBoolean(KEY_USB_RETURN_PENDING, false)
                 .putBoolean(KEY_EXPECTED_ROCKBOX_EXIT, false)
                 .putLong(KEY_EXPECTED_ROCKBOX_EXIT_AT_MS, 0L)
+                .putLong(KEY_USB_STORAGE_GRACE_UNTIL_MS, 0L)
                 .putBoolean(KEY_SECONDARY_STORAGE_EXPECTED, false)
                 .commit();
         Y2Marker.write(context, "BootState:completeUsbStorageReturn reason=" + reason
@@ -681,10 +738,14 @@ public final class Y2BootState {
         return "default=" + getDefaultBoot(context)
                 + " selected=" + getSelectedFirmware(context)
                 + " route=" + prefs(context).getString(KEY_SELECTED_ROUTE, SELECT_UNSET)
+                + " physicalRoute=" + Y2FirmwareRouteProperty.read()
+                + " effectiveRoute=" + getCurrentFirmwareRoute(context)
                 + " detectedButton=" + prefs(context).getString(KEY_DETECTED_BUTTON, "unknown")
                 + " resolvedAction=" + prefs(context).getString(KEY_RESOLVED_ACTION, SELECT_UNSET)
                 + " firstChoice=" + hasFirstChoice(context)
                 + " noButton=" + getNoButtonAction(context)
+                + " volumeUp=" + getVolumeUpAction(context)
+                + " volumeDown=" + getVolumeDownAction(context)
                 + " menu=" + getMenuAction(context)
                 + " center=" + getCenterAction(context)
                 + " left=" + getLeftAction(context)
@@ -709,7 +770,13 @@ public final class Y2BootState {
     }
 
     private static SharedPreferences prefs(Context context) {
-        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        /*
+         * The route receiver/shield live in :route while Rockbox runs in the
+         * main process. Android 4.4 still supports MODE_MULTI_PROCESS and needs
+         * it here so USB-return completion cannot remain stale in :route.
+         */
+        return context.getSharedPreferences(PREFS,
+                Context.MODE_PRIVATE | Context.MODE_MULTI_PROCESS);
     }
 
     private static String readBootId() {

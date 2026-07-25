@@ -24,6 +24,7 @@ package org.rockbox;
 import java.nio.ByteBuffer;
 
 import android.content.Context;
+import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -56,6 +57,7 @@ public class RockboxFramebuffer extends SurfaceView
     private int surfaceHeight;
     private boolean loggedFirstUpdate;
     private boolean loggedFirstFullRefresh;
+    private boolean notifiedRouteShield;
 
     private static final int[] duration_mapping = {
         0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50
@@ -65,6 +67,7 @@ public class RockboxFramebuffer extends SurfaceView
     private static final long LONG_PRESS_DURATION_MS = 1000;
     private Handler longPressHandler = new Handler(Looper.getMainLooper());
     private boolean centerLongPressDetected = false;
+    private boolean centerKeyDownObserved = false;
     private boolean screenWasOff = false;
     private Runnable centerLongPressRunnable = new Runnable() {
         @Override
@@ -194,6 +197,20 @@ public class RockboxFramebuffer extends SurfaceView
                 + " bitmap=" + btm.getWidth() + "x" + btm.getHeight()
                 + " dst=" + dstRect.left + "," + dstRect.top
                 + "-" + dstRect.right + "," + dstRect.bottom);
+        if (!notifiedRouteShield) {
+            notifiedRouteShield = true;
+            try {
+                Intent ready = new Intent(markerContext,
+                        Y2RouteShieldService.class);
+                ready.setAction(Y2RouteShieldService.ACTION_FRAME_READY);
+                markerContext.startService(ready);
+                Y2Marker.write(markerContext,
+                        "RockboxFramebuffer:first frame signalled to route shield");
+            } catch (Throwable t) {
+                Y2Marker.write(markerContext,
+                        "RockboxFramebuffer:first frame signal failed", t);
+            }
+        }
     }
 
     public boolean onTouchEvent(MotionEvent me)
@@ -219,6 +236,7 @@ public class RockboxFramebuffer extends SurfaceView
     public boolean onKeyDown(int keyCode, KeyEvent event)
     {
         if ((keyCode == CENTER_KEYCODE) && event.getRepeatCount() == 0) {
+            centerKeyDownObserved = true;
             centerLongPressDetected = false;
             longPressHandler.postDelayed(centerLongPressRunnable, LONG_PRESS_DURATION_MS);
             return true;
@@ -241,6 +259,20 @@ public class RockboxFramebuffer extends SurfaceView
         if (keyCode == CENTER_KEYCODE) {
             // Cancel pending timer
             longPressHandler.removeCallbacks(centerLongPressRunnable);
+
+            /* ENTER is mapped WAKE_DROPPED on the Y2.  Android may therefore
+             * discard the asleep key-down but deliver its key-up after the
+             * display wakes.  Never turn that orphan release into a synthetic
+             * Rockbox click: the first center press must wake only.
+             */
+            if (!centerKeyDownObserved) {
+                centerLongPressDetected = false;
+                Log.d("RockboxButton", "Consumed orphan center key-up after wake");
+                Y2Marker.write(markerContext,
+                        "RockboxFramebuffer:consumed orphan center key-up after WAKE_DROPPED wake");
+                return true;
+            }
+            centerKeyDownObserved = false;
 
             // Only send POWER keyevent if long-press was detected
             if (centerLongPressDetected) {
@@ -312,6 +344,8 @@ public class RockboxFramebuffer extends SurfaceView
         dstRect = buildDestinationRect(width, height);
         loggedFirstUpdate = false;
         loggedFirstFullRefresh = false;
+        /* A recreated surface must acknowledge a later USB-return launch too. */
+        notifiedRouteShield = false;
         clearSurface(holder, "surfaceChanged");
         Y2Marker.write(markerContext,
                 "RockboxFramebuffer:surfaceChanged format=" + format

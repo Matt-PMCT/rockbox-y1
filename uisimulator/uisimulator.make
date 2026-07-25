@@ -20,6 +20,8 @@ OTHER_SRC += $(SIMSRC)
 SIMLIB = $(BUILDDIR)/uisimulator/libuisimulator.a
 ifeq (yes,$(APPLICATION))
 UIBMP=
+else ifeq (android,$(MODELNAME))
+UIBMP=
 else
 UIBMP=$(BUILDDIR)/UI256.bmp
 endif

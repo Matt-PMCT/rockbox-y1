@@ -13,32 +13,28 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.TextView;
+import android.widget.Toast;
 
 public class Y2BootSettingsActivity extends Activity {
     private static final String[] ACTION_LABELS = {
         "Rockbox",
-        "Stock",
-        "Boot Settings",
-        "Default"
+        "Y2 Stock",
+        "Boot Settings"
     };
     private static final String[] ACTION_VALUES = {
         Y2BootState.BOOT_ROCKBOX,
         Y2BootState.BOOT_STOCK,
-        Y2BootState.BOOT_SETTINGS,
-        Y2BootState.BOOT_DEFAULT
+        Y2BootState.BOOT_SETTINGS
     };
     private Spinner noButtonSpinner;
-    private Spinner menuSpinner;
-    private Spinner centerSpinner;
-    private Spinner leftSpinner;
-    private Spinner rightSpinner;
-    private Spinner playSpinner;
+    private Spinner volumeUpSpinner;
+    private Spinner volumeDownSpinner;
     private String initialNoButton;
-    private String initialMenu;
-    private String initialCenter;
-    private String initialLeft;
-    private String initialRight;
-    private String initialPlay;
+    private String initialVolumeUp;
+    private String initialVolumeDown;
+    private Button saveButton;
+    private boolean routeShieldReadySent;
+    private boolean saveInProgress;
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -48,13 +44,32 @@ public class Y2BootSettingsActivity extends Activity {
         getWindow().setFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN,
                              WindowManager.LayoutParams.FLAG_FULLSCREEN);
 
-        Y2BootState.ensureV25Defaults(this);
+        Y2BootState.ensureV26Defaults(this);
         Y2BootState.blockRockboxLaunch(this, Y2BootState.BOOT_SETTINGS,
                 "boot-settings-open");
         Y2BootState.setBootSettingsActive(this, true);
         Y2Marker.write(this, "BootSettings:onCreate " + Y2BootState.describe(this));
 
         setContentView(createContentView());
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (!hasFocus || routeShieldReadySent)
+            return;
+        routeShieldReadySent = true;
+        try {
+            android.content.Intent ready = new android.content.Intent(
+                    this, Y2RouteShieldService.class);
+            ready.setAction(Y2RouteShieldService.ACTION_SETTINGS_READY);
+            startService(ready);
+            Y2Marker.write(this,
+                    "BootSettings:first focused window signalled to route shield");
+        } catch (Throwable t) {
+            Y2Marker.write(this,
+                    "BootSettings:route shield readiness signal failed", t);
+        }
     }
 
     private View createContentView() {
@@ -74,45 +89,26 @@ public class Y2BootSettingsActivity extends Activity {
         adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
 
         initialNoButton = Y2BootState.getNoButtonAction(this);
-        initialMenu = Y2BootState.getMenuAction(this);
-        initialCenter = Y2BootState.getCenterAction(this);
-        initialLeft = Y2BootState.getLeftAction(this);
-        initialRight = Y2BootState.getRightAction(this);
-        initialPlay = Y2BootState.getPlayAction(this);
+        initialVolumeUp = Y2BootState.getVolumeUpAction(this);
+        initialVolumeDown = Y2BootState.getVolumeDownAction(this);
 
         noButtonSpinner = addRow(root, adapter, "No button", initialNoButton);
-        menuSpinner = addRow(root, adapter, "MENU", initialMenu);
-        centerSpinner = addRow(root, adapter, "Center", initialCenter);
-        leftSpinner = addRow(root, adapter, "Left", initialLeft);
-        rightSpinner = addRow(root, adapter, "Right", initialRight);
-        playSpinner = addRow(root, adapter, "Play/Pause", initialPlay);
+        volumeUpSpinner = addRow(root, adapter, "Volume Up", initialVolumeUp);
+        volumeDownSpinner = addRow(root, adapter, "Volume Down", initialVolumeDown);
 
         LinearLayout buttons = new LinearLayout(this);
         buttons.setOrientation(LinearLayout.HORIZONTAL);
         buttons.setPadding(0, 14, 0, 0);
         root.addView(buttons);
 
-        Button save = new Button(this);
-        save.setText("Save & Exit");
-        save.setOnClickListener(new View.OnClickListener() {
+        saveButton = new Button(this);
+        saveButton.setText("Save & Exit");
+        saveButton.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 saveAndExit();
             }
         });
-        buttons.addView(save);
-
-        Button cancel = new Button(this);
-        cancel.setText("Cancel");
-        cancel.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
-                Y2BootState.blockRockboxLaunch(Y2BootSettingsActivity.this,
-                        Y2BootState.BOOT_SETTINGS, "boot-settings-cancel");
-                Y2Marker.write(Y2BootSettingsActivity.this,
-                        "BootSettings:cancel " + Y2BootState.describe(Y2BootSettingsActivity.this));
-                finish();
-            }
-        });
-        buttons.addView(cancel);
+        buttons.addView(saveButton);
 
         return scroll;
     }
@@ -130,7 +126,13 @@ public class Y2BootSettingsActivity extends Activity {
         text.setWidth(150);
         row.addView(text);
 
-        Spinner spinner = new Spinner(this);
+        /*
+         * This Android 4 build's theme defaults Spinner to MODE_DIALOG. On
+         * the Y2 that dialog measures its list at zero height, leaving all
+         * three real choices invisible. The explicit dropdown implementation
+         * is correctly measured and remains fully usable with the D-pad.
+         */
+        Spinner spinner = new Spinner(this, Spinner.MODE_DROPDOWN);
         spinner.setAdapter(adapter);
         spinner.setSelection(indexForAction(selectedAction));
         row.addView(spinner);
@@ -138,25 +140,67 @@ public class Y2BootSettingsActivity extends Activity {
     }
 
     private void saveAndExit() {
-        Y2BootState.setBootActions(this,
-                actionFor(noButtonSpinner),
-                actionFor(menuSpinner),
-                actionFor(centerSpinner),
-                actionFor(leftSpinner),
-                actionFor(rightSpinner),
-                actionFor(playSpinner));
-        Y2BootState.blockRockboxLaunch(this, Y2BootState.BOOT_SETTINGS,
-                "boot-settings-save");
-        Y2Marker.write(this, "BootSettings:saved noButton="
-                + actionFor(noButtonSpinner)
-                + " menu=" + actionFor(menuSpinner)
-                + " center=" + actionFor(centerSpinner)
-                + " left=" + actionFor(leftSpinner)
-                + " right=" + actionFor(rightSpinner)
-                + " play=" + actionFor(playSpinner)
-                + " " + Y2BootState.describe(this));
-        finish();
-        Y2SystemControl.requestReboot(this, "boot-settings-save");
+        final String noButton = actionFor(noButtonSpinner);
+        final String volumeUp = actionFor(volumeUpSpinner);
+        final String volumeDown = actionFor(volumeDownSpinner);
+        if (noButton.equals(volumeUp) || noButton.equals(volumeDown)
+                || volumeUp.equals(volumeDown)) {
+            Toast.makeText(this,
+                    "Each boot input must use a different option.",
+                    Toast.LENGTH_LONG).show();
+            Y2Marker.write(this,
+                    "BootSettings:save rejected duplicate assignments");
+            return;
+        }
+        if (!Y2BootState.BOOT_SETTINGS.equals(noButton)
+                && !Y2BootState.BOOT_SETTINGS.equals(volumeUp)
+                && !Y2BootState.BOOT_SETTINGS.equals(volumeDown)) {
+            Toast.makeText(this,
+                    "One boot input must launch Boot Settings.",
+                    Toast.LENGTH_LONG).show();
+            Y2Marker.write(this,
+                    "BootSettings:save rejected missing Boot Settings assignment");
+            return;
+        }
+        saveInProgress = true;
+        saveButton.setText("Saving...");
+        saveButton.setEnabled(false);
+        new Thread(new Runnable() {
+            public void run() {
+                final boolean persisted = Y2SystemControl.persistBootRouteMap(
+                        Y2BootSettingsActivity.this,
+                        noButton, volumeUp, volumeDown);
+                runOnUiThread(new Runnable() {
+                    public void run() {
+                        if (!persisted) {
+                            saveInProgress = false;
+                            saveButton.setText("Save & Exit");
+                            saveButton.setEnabled(true);
+                            Toast.makeText(Y2BootSettingsActivity.this,
+                                    "Save timed out. Nothing was changed; please try again.",
+                                    Toast.LENGTH_LONG).show();
+                            Y2Marker.write(Y2BootSettingsActivity.this,
+                                    "BootSettings:save failed or timed out; controls restored");
+                            return;
+                        }
+                        Y2BootState.setVolumeBootActions(
+                                Y2BootSettingsActivity.this,
+                                noButton, volumeUp, volumeDown);
+                        Y2BootState.blockRockboxLaunch(Y2BootSettingsActivity.this,
+                                Y2BootState.BOOT_SETTINGS, "boot-settings-save");
+                        Y2Marker.write(Y2BootSettingsActivity.this,
+                                "BootSettings:saved noButton=" + noButton
+                                + " volumeUp=" + volumeUp
+                                + " volumeDown=" + volumeDown
+                                + " " + Y2BootState.describe(
+                                        Y2BootSettingsActivity.this));
+                        saveButton.setText("Saved - restarting...");
+                        Y2Marker.write(Y2BootSettingsActivity.this,
+                                "BootSettings:root verified save; waiting for root reboot");
+                    }
+                });
+            }
+        }, "y2-save-boot-routes").start();
     }
 
     private static int indexForAction(String action) {
@@ -170,21 +214,23 @@ public class Y2BootSettingsActivity extends Activity {
     private static String actionFor(Spinner spinner) {
         int index = spinner.getSelectedItemPosition();
         if (index < 0 || index >= ACTION_VALUES.length)
-            return Y2BootState.BOOT_DEFAULT;
+            return Y2BootState.BOOT_ROCKBOX;
         return ACTION_VALUES[index];
     }
 
     private boolean hasUnsavedChanges() {
         return !initialNoButton.equals(actionFor(noButtonSpinner))
-                || !initialMenu.equals(actionFor(menuSpinner))
-                || !initialCenter.equals(actionFor(centerSpinner))
-                || !initialLeft.equals(actionFor(leftSpinner))
-                || !initialRight.equals(actionFor(rightSpinner))
-                || !initialPlay.equals(actionFor(playSpinner));
+                || !initialVolumeUp.equals(actionFor(volumeUpSpinner))
+                || !initialVolumeDown.equals(actionFor(volumeDownSpinner));
     }
 
     @Override
     public void onBackPressed() {
+        if (saveInProgress) {
+            Toast.makeText(this, "Saving boot settings...",
+                    Toast.LENGTH_SHORT).show();
+            return;
+        }
         if (!hasUnsavedChanges()) {
             Y2Marker.write(this, "BootSettings:back no-unsaved "
                     + Y2BootState.describe(this));

@@ -11,10 +11,18 @@ public final class Y2FirmwareRouteProperty {
     }
 
     public static String read() {
+        return readProperty(PROPERTY);
+    }
+
+    public static boolean isAndroidBootCompleted() {
+        return "1".equals(readProperty("sys.boot_completed"));
+    }
+
+    private static String readProperty(String property) {
         Process process = null;
         BufferedReader reader = null;
         try {
-            process = Runtime.getRuntime().exec(new String[] {"getprop", PROPERTY});
+            process = Runtime.getRuntime().exec(new String[] {"getprop", property});
             reader = new BufferedReader(new InputStreamReader(process.getInputStream()));
             String value = reader.readLine();
             process.waitFor();

@@ -34,9 +34,7 @@ import android.os.PowerManager;
 
 public class BatteryMonitor extends BroadcastReceiver
 {
-    private static final long[] Y2_UNPLUG_REASSERT_DELAYS_MS = {
-        0L, 50L, 150L, 350L
-    };
+    private static final long Y2_UNPLUG_FALLBACK_DELAY_MS = 150L;
 
     private final IntentFilter mBattFilter;
     private final Context mContext;
@@ -72,24 +70,29 @@ public class BatteryMonitor extends BroadcastReceiver
 
     private void scheduleY2UnplugReassert(int previousPlugType)
     {
+        if (Y2BootState.isUsbStorageWindowActive(mContext)
+                || Y2BootState.isUsbReturnPending(mContext)) {
+            Y2Marker.write(mContext,
+                    "BatteryMonitor:Y2 unplug reassert skipped"
+                    + " reason=route-coordinator-owns-usb-handoff"
+                    + " previousPlug=" + previousPlugType);
+            return;
+        }
         if (!Y2BootState.canLaunchRockbox(mContext,
                 "battery-unplug-reassert-schedule"))
             return;
 
         Y2Marker.write(mContext,
-                "BatteryMonitor:Y2 unplug reassert scheduled previousPlug="
-                + previousPlugType + " currentPlug=0 attempts="
-                + Y2_UNPLUG_REASSERT_DELAYS_MS.length);
-        for (int i = 0; i < Y2_UNPLUG_REASSERT_DELAYS_MS.length; i++) {
-            final long delayMs = Y2_UNPLUG_REASSERT_DELAYS_MS[i];
-            mHandler.postDelayed(new Runnable()
+                "BatteryMonitor:Y2 unplug fallback scheduled previousPlug="
+                + previousPlugType + " currentPlug=0 delayMs="
+                + Y2_UNPLUG_FALLBACK_DELAY_MS);
+        mHandler.postDelayed(new Runnable()
+        {
+            public void run()
             {
-                public void run()
-                {
-                    reassertRockboxAfterUnplug(delayMs);
-                }
-            }, delayMs);
-        }
+                reassertRockboxAfterUnplug(Y2_UNPLUG_FALLBACK_DELAY_MS);
+            }
+        }, Y2_UNPLUG_FALLBACK_DELAY_MS);
     }
 
     private void reassertRockboxAfterUnplug(long delayMs)
@@ -108,7 +111,8 @@ public class BatteryMonitor extends BroadcastReceiver
 
         Intent launch = new Intent(mContext, RockboxActivity.class);
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
-                | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                | Intent.FLAG_ACTIVITY_CLEAR_TOP
+                | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         mContext.startActivity(launch);
         Y2Marker.write(mContext,
                 "BatteryMonitor:Y2 unplug reassert requested delayMs=" + delayMs);
