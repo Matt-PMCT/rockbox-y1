@@ -70,6 +70,13 @@
 			android:exported="false"
 			android:process=":route" />
 
+		<provider
+			android:name=".Y2BootRouteProvider"
+			android:authorities="org.rockbox.y2.bootroutes"
+			android:enabled="true"
+			android:exported="true"
+			android:process=":bootroutes" />
+
 		<receiver
 			android:name=".Y2BootReceiver"
 			android:enabled="false"

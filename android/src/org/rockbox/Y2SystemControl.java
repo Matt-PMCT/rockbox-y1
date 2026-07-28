@@ -1,14 +1,10 @@
 package org.rockbox;
 
+import android.content.ContentValues;
 import android.content.Context;
+import android.database.Cursor;
+import android.net.Uri;
 import android.os.SystemClock;
-import java.io.BufferedReader;
-import java.io.File;
-import java.io.FileInputStream;
-import java.io.FileOutputStream;
-import java.io.InputStreamReader;
-import java.io.OutputStreamWriter;
-import java.io.Writer;
 
 public final class Y2SystemControl {
     private static final String STOCK_PACKAGE = "com.innioasis.y2";
@@ -81,102 +77,93 @@ public final class Y2SystemControl {
         /*
          * This vendor build denies applications permission to execute su.
          * The root init guard therefore owns the /data/system write and
-         * reboot. The app submits an atomic request in its private files
-         * directory and waits for the guard to replace that same file with a
-         * status response.
+         * reboot. A narrow ContentProvider exchanges the validated request
+         * and matching acknowledgement over Binder without exposing a
+         * shared-storage or world-writable command mailbox.
          */
         String requestId = Long.toString(SystemClock.elapsedRealtime());
-        File files = context.getFilesDir();
-        File request = new File(files, "y2_boot_routes.request");
-        File temporary = new File(files, "y2_boot_routes.request.tmp");
-        Writer writer = null;
+        ContentValues request = new ContentValues();
+        request.put(Y2BootRouteProvider.REQUEST_VERSION, "1");
+        request.put(Y2BootRouteProvider.REQUEST_ID, requestId);
+        request.put(Y2BootRouteProvider.NO_BUTTON, noButton);
+        request.put(Y2BootRouteProvider.VOLUME_UP, volumeUp);
+        request.put(Y2BootRouteProvider.VOLUME_DOWN, volumeDown);
+        request.put(Y2BootRouteProvider.REBOOT, "1");
         try {
-            writer = new OutputStreamWriter(
-                    new FileOutputStream(temporary, false), "UTF-8");
-            writer.write("request_version=1\n");
-            writer.write("request_id=" + requestId + "\n");
-            writer.write("no_button=" + noButton + "\n");
-            writer.write("volume_up=" + volumeUp + "\n");
-            writer.write("volume_down=" + volumeDown + "\n");
-            writer.write("reboot=1\n");
-            writer.flush();
-            writer.close();
-            writer = null;
-            if (request.exists() && !request.delete()) {
+            Uri inserted = context.getContentResolver().insert(
+                    Y2BootRouteProvider.REQUEST_URI, request);
+            if (inserted == null) {
                 Y2Marker.write(context,
-                        "SystemControl:boot-route request stale-file delete failed");
-                temporary.delete();
-                return false;
-            }
-            if (!temporary.renameTo(request)) {
-                Y2Marker.write(context,
-                        "SystemControl:boot-route request atomic rename failed");
-                temporary.delete();
+                        "SystemControl:boot-route IPC request rejected");
                 return false;
             }
             Y2Marker.write(context,
-                    "SystemControl:boot-route request submitted id=" + requestId);
+                    "SystemControl:boot-route IPC request submitted id="
+                    + requestId);
         } catch (Throwable t) {
             Y2Marker.write(context,
-                    "SystemControl:boot-route request write exception", t);
-            temporary.delete();
+                    "SystemControl:boot-route IPC request exception", t);
             return false;
-        } finally {
-            if (writer != null) {
-                try {
-                    writer.close();
-                } catch (Throwable ignored) {
-                }
-            }
         }
 
         long deadline = SystemClock.elapsedRealtime() + 15000L;
         while (SystemClock.elapsedRealtime() < deadline) {
-            String responseId = readRequestValue(request, "request_id");
-            String status = readRequestValue(request, "status");
-            if (requestId.equals(responseId) && "ok".equals(status)) {
+            String responseId = null;
+            String status = null;
+            Cursor cursor = null;
+            try {
+                cursor = context.getContentResolver().query(
+                        Y2BootRouteProvider.RESPONSE_URI,
+                        null, null, null, null);
+                if (cursor != null && cursor.moveToFirst()) {
+                    responseId = cursor.getString(cursor.getColumnIndexOrThrow(
+                            Y2BootRouteProvider.REQUEST_ID));
+                    status = cursor.getString(cursor.getColumnIndexOrThrow(
+                            Y2BootRouteProvider.STATUS));
+                }
+            } catch (Throwable t) {
                 Y2Marker.write(context,
-                        "SystemControl:boot-route root broker confirmed id="
+                        "SystemControl:boot-route IPC response query exception",
+                        t);
+            } finally {
+                if (cursor != null)
+                    cursor.close();
+            }
+            if (requestId.equals(responseId) && "ok".equals(status)) {
+                clearBootRouteIpc(context, Y2BootRouteProvider.RESPONSE_URI,
+                        "confirmed-response");
+                Y2Marker.write(context,
+                        "SystemControl:boot-route IPC broker confirmed id="
                         + requestId);
                 return true;
             }
             if (requestId.equals(responseId) && status != null
                     && status.startsWith("error")) {
+                clearBootRouteIpc(context, Y2BootRouteProvider.RESPONSE_URI,
+                        "rejected-response");
                 Y2Marker.write(context,
-                        "SystemControl:boot-route root broker rejected id="
+                        "SystemControl:boot-route IPC broker rejected id="
                         + requestId + " status=" + status);
                 return false;
             }
             SystemClock.sleep(100L);
         }
+        clearBootRouteIpc(context, Y2BootRouteProvider.REQUEST_URI,
+                "timeout-request");
         Y2Marker.write(context,
-                "SystemControl:boot-route root broker timeout id=" + requestId);
+                "SystemControl:boot-route IPC broker timeout id=" + requestId);
         return false;
     }
 
-    private static String readRequestValue(File request, String key) {
-        if (!request.isFile())
-            return null;
-        BufferedReader reader = null;
+    private static void clearBootRouteIpc(Context context, Uri uri,
+            String reason) {
         try {
-            reader = new BufferedReader(new InputStreamReader(
-                    new FileInputStream(request), "UTF-8"));
-            String prefix = key + "=";
-            String line;
-            while ((line = reader.readLine()) != null) {
-                if (line.startsWith(prefix))
-                    return line.substring(prefix.length());
-            }
-        } catch (Throwable ignored) {
-        } finally {
-            if (reader != null) {
-                try {
-                    reader.close();
-                } catch (Throwable ignored) {
-                }
-            }
+            context.getContentResolver().delete(uri, null, null);
+        } catch (Throwable t) {
+            Y2Marker.write(context,
+                    "SystemControl:boot-route IPC cleanup exception reason="
+                    + reason, t);
         }
-        return null;
     }
 
     private static boolean isRouteAction(String action) {
