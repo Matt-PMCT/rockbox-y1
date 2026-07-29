@@ -779,6 +779,10 @@ public final class Y2BootState {
                 Context.MODE_PRIVATE | Context.MODE_MULTI_PROCESS);
     }
 
+    static String currentBootId() {
+        return readBootId();
+    }
+
     private static String readBootId() {
         BufferedReader reader = null;
         try {

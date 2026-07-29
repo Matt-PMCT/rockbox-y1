@@ -11,13 +11,10 @@ import android.os.Binder;
 import android.os.Process;
 
 /**
- * Single-purpose Binder mailbox between the Rockbox Boot Settings UI and the
- * root-owned route guard.
+ * Narrow Binder mailbox between Boot Settings and the root-owned save helper.
  *
- * Requests are accepted only from this package UID. The root guard can read
- * and consume a request and can publish only a matching acknowledgement.
- * Unrelated applications can resolve the exported provider but every
- * operation is rejected by the caller-UID checks below.
+ * The only writable preference is the normal boot player. Volume Up is always
+ * derived as the other player and Volume Down remains Boot Settings.
  */
 public final class Y2BootRouteProvider extends ContentProvider {
     public static final String AUTHORITY = "org.rockbox.y2.bootroutes";
@@ -26,34 +23,34 @@ public final class Y2BootRouteProvider extends ContentProvider {
     public static final Uri RESPONSE_URI =
             Uri.parse("content://" + AUTHORITY + "/response");
 
-    public static final String REQUEST_VERSION = "request_version";
+    public static final String PROTOCOL_VERSION = "protocol_version";
+    public static final String BOOT_ID = "boot_id";
     public static final String REQUEST_ID = "request_id";
-    public static final String NO_BUTTON = "no_button";
-    public static final String VOLUME_UP = "volume_up";
-    public static final String VOLUME_DOWN = "volume_down";
+    public static final String NORMAL_BOOT = "normal_boot";
     public static final String REBOOT = "reboot";
     public static final String STATUS = "status";
+    public static final String EXPECTED_PROTOCOL_VERSION = "3";
 
     private static final int REQUEST = 1;
     private static final int RESPONSE = 2;
-    private static final String STORE = "y2_boot_route_ipc";
+    private static final String REQUEST_STORE = "y2_boot_route_ipc";
     private static final String KIND = "kind";
     private static final String KIND_REQUEST = "request";
     private static final String KIND_RESPONSE = "response";
     private static final int SHELL_UID = 2000;
 
-    private static final UriMatcher URI_MATCHER = new UriMatcher(
-            UriMatcher.NO_MATCH);
+    private static final UriMatcher URI_MATCHER =
+            new UriMatcher(UriMatcher.NO_MATCH);
     static {
         URI_MATCHER.addURI(AUTHORITY, "request", REQUEST);
         URI_MATCHER.addURI(AUTHORITY, "response", RESPONSE);
     }
 
-    private SharedPreferences store;
+    private SharedPreferences requestStore;
 
     @Override
     public boolean onCreate() {
-        store = getContext().getSharedPreferences(STORE, 0);
+        requestStore = getContext().getSharedPreferences(REQUEST_STORE, 0);
         return true;
     }
 
@@ -62,24 +59,25 @@ public final class Y2BootRouteProvider extends ContentProvider {
         int match = URI_MATCHER.match(uri);
         if (match == REQUEST) {
             requireAppCaller();
-            String version = stringValue(values, REQUEST_VERSION);
+            String protocolVersion = stringValue(values, PROTOCOL_VERSION);
+            String bootId = stringValue(values, BOOT_ID);
             String requestId = stringValue(values, REQUEST_ID);
-            String noButton = stringValue(values, NO_BUTTON);
-            String volumeUp = stringValue(values, VOLUME_UP);
-            String volumeDown = stringValue(values, VOLUME_DOWN);
+            String normalBoot = stringValue(values, NORMAL_BOOT);
             String reboot = stringValue(values, REBOOT);
-            if (!"1".equals(version) || !isRequestId(requestId)
-                    || !isValidPermutation(noButton, volumeUp, volumeDown)
+            if (!EXPECTED_PROTOCOL_VERSION.equals(protocolVersion)
+                    || !isCurrentBootId(bootId)
+                    || !isRequestId(requestId)
+                    || !isPlayer(normalBoot)
                     || !"1".equals(reboot)) {
-                throw new IllegalArgumentException("invalid boot route request");
+                throw new IllegalArgumentException(
+                        "invalid normal boot request");
             }
-            boolean committed = store.edit().clear()
+            boolean committed = requestStore.edit().clear()
                     .putString(KIND, KIND_REQUEST)
-                    .putString(REQUEST_VERSION, version)
+                    .putString(PROTOCOL_VERSION, protocolVersion)
+                    .putString(BOOT_ID, bootId)
                     .putString(REQUEST_ID, requestId)
-                    .putString(NO_BUTTON, noButton)
-                    .putString(VOLUME_UP, volumeUp)
-                    .putString(VOLUME_DOWN, volumeDown)
+                    .putString(NORMAL_BOOT, normalBoot)
                     .putString(REBOOT, reboot)
                     .commit();
             if (!committed)
@@ -89,17 +87,25 @@ public final class Y2BootRouteProvider extends ContentProvider {
         }
         if (match == RESPONSE) {
             requireBrokerCaller();
+            String protocolVersion = stringValue(values, PROTOCOL_VERSION);
+            String bootId = stringValue(values, BOOT_ID);
             String requestId = stringValue(values, REQUEST_ID);
             String status = stringValue(values, STATUS);
-            if (!KIND_REQUEST.equals(store.getString(KIND, null))
+            if (!EXPECTED_PROTOCOL_VERSION.equals(protocolVersion)
+                    || !isCurrentBootId(bootId)
+                    || !KIND_REQUEST.equals(
+                            requestStore.getString(KIND, null))
                     || !isRequestId(requestId)
-                    || !requestId.equals(store.getString(REQUEST_ID, null))
+                    || !requestId.equals(
+                            requestStore.getString(REQUEST_ID, null))
                     || !isStatus(status)) {
                 throw new IllegalArgumentException(
                         "response does not match active request");
             }
-            boolean committed = store.edit().clear()
+            boolean committed = requestStore.edit().clear()
                     .putString(KIND, KIND_RESPONSE)
+                    .putString(PROTOCOL_VERSION, protocolVersion)
+                    .putString(BOOT_ID, bootId)
                     .putString(REQUEST_ID, requestId)
                     .putString(STATUS, status)
                     .commit();
@@ -118,18 +124,16 @@ public final class Y2BootRouteProvider extends ContentProvider {
         if (match == REQUEST) {
             requireBrokerCaller();
             String[] columns = {
-                REQUEST_VERSION, REQUEST_ID, NO_BUTTON,
-                VOLUME_UP, VOLUME_DOWN, REBOOT
+                PROTOCOL_VERSION, BOOT_ID, REQUEST_ID, NORMAL_BOOT, REBOOT
             };
             MatrixCursor cursor = new MatrixCursor(columns);
-            if (KIND_REQUEST.equals(store.getString(KIND, null))) {
+            if (KIND_REQUEST.equals(requestStore.getString(KIND, null))) {
                 cursor.addRow(new Object[] {
-                    store.getString(REQUEST_VERSION, null),
-                    store.getString(REQUEST_ID, null),
-                    store.getString(NO_BUTTON, null),
-                    store.getString(VOLUME_UP, null),
-                    store.getString(VOLUME_DOWN, null),
-                    store.getString(REBOOT, null)
+                    requestStore.getString(PROTOCOL_VERSION, null),
+                    requestStore.getString(BOOT_ID, null),
+                    requestStore.getString(REQUEST_ID, null),
+                    requestStore.getString(NORMAL_BOOT, null),
+                    requestStore.getString(REBOOT, null)
                 });
             }
             cursor.setNotificationUri(
@@ -138,12 +142,16 @@ public final class Y2BootRouteProvider extends ContentProvider {
         }
         if (match == RESPONSE) {
             requireAppCaller();
-            String[] columns = {REQUEST_ID, STATUS};
+            String[] columns = {
+                PROTOCOL_VERSION, BOOT_ID, REQUEST_ID, STATUS
+            };
             MatrixCursor cursor = new MatrixCursor(columns);
-            if (KIND_RESPONSE.equals(store.getString(KIND, null))) {
+            if (KIND_RESPONSE.equals(requestStore.getString(KIND, null))) {
                 cursor.addRow(new Object[] {
-                    store.getString(REQUEST_ID, null),
-                    store.getString(STATUS, null)
+                    requestStore.getString(PROTOCOL_VERSION, null),
+                    requestStore.getString(BOOT_ID, null),
+                    requestStore.getString(REQUEST_ID, null),
+                    requestStore.getString(STATUS, null)
                 });
             }
             cursor.setNotificationUri(
@@ -159,16 +167,16 @@ public final class Y2BootRouteProvider extends ContentProvider {
         int match = URI_MATCHER.match(uri);
         if (match == REQUEST) {
             requireAppOrBrokerCaller();
-            if (!KIND_REQUEST.equals(store.getString(KIND, null)))
+            if (!KIND_REQUEST.equals(requestStore.getString(KIND, null)))
                 return 0;
         } else if (match == RESPONSE) {
             requireAppCaller();
-            if (!KIND_RESPONSE.equals(store.getString(KIND, null)))
+            if (!KIND_RESPONSE.equals(requestStore.getString(KIND, null)))
                 return 0;
         } else {
             throw new IllegalArgumentException("unsupported URI " + uri);
         }
-        if (!store.edit().clear().commit())
+        if (!requestStore.edit().clear().commit())
             throw new IllegalStateException("mailbox clear failed");
         getContext().getContentResolver().notifyChange(uri, null);
         return 1;
@@ -184,9 +192,9 @@ public final class Y2BootRouteProvider extends ContentProvider {
     public String getType(Uri uri) {
         int match = URI_MATCHER.match(uri);
         if (match == REQUEST)
-            return "vnd.android.cursor.item/vnd.rockbox.y2.bootroute-request";
+            return "vnd.android.cursor.item/vnd.rockbox.y2.normal-boot-request";
         if (match == RESPONSE)
-            return "vnd.android.cursor.item/vnd.rockbox.y2.bootroute-response";
+            return "vnd.android.cursor.item/vnd.rockbox.y2.normal-boot-response";
         throw new IllegalArgumentException("unsupported URI " + uri);
     }
 
@@ -223,18 +231,22 @@ public final class Y2BootRouteProvider extends ContentProvider {
         return true;
     }
 
-    private static boolean isRoute(String value) {
-        return Y2BootState.BOOT_ROCKBOX.equals(value)
-                || Y2BootState.BOOT_STOCK.equals(value)
-                || Y2BootState.BOOT_SETTINGS.equals(value);
+    private static boolean isCurrentBootId(String value) {
+        if (value == null || value.length() < 1 || value.length() > 64
+                || !value.equals(Y2BootState.currentBootId())) {
+            return false;
+        }
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (!(Character.digit(c, 16) >= 0 || c == '-'))
+                return false;
+        }
+        return true;
     }
 
-    private static boolean isValidPermutation(String noButton,
-            String volumeUp, String volumeDown) {
-        return isRoute(noButton) && isRoute(volumeUp) && isRoute(volumeDown)
-                && !noButton.equals(volumeUp)
-                && !noButton.equals(volumeDown)
-                && !volumeUp.equals(volumeDown);
+    private static boolean isPlayer(String value) {
+        return Y2BootState.BOOT_ROCKBOX.equals(value)
+                || Y2BootState.BOOT_STOCK.equals(value);
     }
 
     private static boolean isStatus(String value) {
