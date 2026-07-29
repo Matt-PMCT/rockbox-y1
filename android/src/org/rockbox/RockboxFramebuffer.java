@@ -58,6 +58,7 @@ public class RockboxFramebuffer extends SurfaceView
     private boolean loggedFirstUpdate;
     private boolean loggedFirstFullRefresh;
     private boolean notifiedRouteShield;
+    private volatile boolean hasCachedFrame;
 
     private static final int[] duration_mapping = {
         0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50
@@ -117,8 +118,10 @@ public class RockboxFramebuffer extends SurfaceView
             copyFrame(framebuffer);
             synchronized (holder)
             { /* draw */
-                c.drawColor(Color.BLACK);
-                c.drawBitmap(btm, srcRect, dstRect, null);
+                synchronized (btm) {
+                    c.drawColor(Color.BLACK);
+                    c.drawBitmap(btm, srcRect, dstRect, null);
+                }
             }
             logFirstUpdate("full");
         } catch (Throwable t) {
@@ -156,8 +159,10 @@ public class RockboxFramebuffer extends SurfaceView
             copyFrame(framebuffer);
             synchronized (holder)
             {   /* draw */
-                c.drawColor(Color.BLACK);
-                c.drawBitmap(btm, srcRect, dstRect, null);
+                synchronized (btm) {
+                    c.drawColor(Color.BLACK);
+                    c.drawBitmap(btm, srcRect, dstRect, null);
+                }
             }
             if (!loggedFirstFullRefresh) {
                 loggedFirstFullRefresh = true;
@@ -181,8 +186,11 @@ public class RockboxFramebuffer extends SurfaceView
 
     private void copyFrame(ByteBuffer framebuffer)
     {
-        framebuffer.rewind();
-        btm.copyPixelsFromBuffer(framebuffer);
+        synchronized (btm) {
+            framebuffer.rewind();
+            btm.copyPixelsFromBuffer(framebuffer);
+            hasCachedFrame = true;
+        }
     }
 
     private void logFirstUpdate(String mode)
@@ -339,14 +347,23 @@ public class RockboxFramebuffer extends SurfaceView
     {
         surfaceWidth = width;
         surfaceHeight = height;
-        btm = Bitmap.createBitmap(Y2_LCD_WIDTH, Y2_LCD_HEIGHT, Bitmap.Config.RGB_565);
+        if (btm == null
+                || btm.getWidth() != Y2_LCD_WIDTH
+                || btm.getHeight() != Y2_LCD_HEIGHT) {
+            btm = Bitmap.createBitmap(
+                    Y2_LCD_WIDTH, Y2_LCD_HEIGHT, Bitmap.Config.RGB_565);
+            hasCachedFrame = false;
+        }
         srcRect = new Rect(0, 0, Y2_LCD_WIDTH, Y2_LCD_HEIGHT);
         dstRect = buildDestinationRect(width, height);
         loggedFirstUpdate = false;
         loggedFirstFullRefresh = false;
         /* A recreated surface must acknowledge a later USB-return launch too. */
         notifiedRouteShield = false;
-        clearSurface(holder, "surfaceChanged");
+        if (hasCachedFrame)
+            restoreCachedFrame(holder, "surfaceChanged");
+        else
+            clearSurface(holder, "surfaceChanged-no-cache");
         Y2Marker.write(markerContext,
                 "RockboxFramebuffer:surfaceChanged format=" + format
                 + " surface=" + width + "x" + height
@@ -354,6 +371,38 @@ public class RockboxFramebuffer extends SurfaceView
                 + " dst=" + dstRect.left + "," + dstRect.top
                 + "-" + dstRect.right + "," + dstRect.bottom);
         setEnabled(true);
+    }
+
+    private void restoreCachedFrame(SurfaceHolder holder, String reason)
+    {
+        Canvas canvas = null;
+        try {
+            canvas = holder.lockCanvas();
+            if (canvas == null) {
+                Y2Marker.write(markerContext,
+                        "RockboxFramebuffer:cached frame restore skipped "
+                        + "without canvas reason=" + reason);
+                return;
+            }
+            synchronized (holder) {
+                synchronized (btm) {
+                    canvas.drawColor(Color.BLACK);
+                    canvas.drawBitmap(btm, srcRect, dstRect, null);
+                }
+            }
+            Y2Marker.write(markerContext,
+                    "RockboxFramebuffer:cached frame restored reason=" + reason
+                    + " surface=" + surfaceWidth + "x" + surfaceHeight
+                    + " dst=" + dstRect.left + "," + dstRect.top
+                    + "-" + dstRect.right + "," + dstRect.bottom);
+        } catch (Throwable t) {
+            Y2Marker.write(markerContext,
+                    "RockboxFramebuffer:cached frame restore exception reason="
+                    + reason, t);
+        } finally {
+            if (canvas != null)
+                holder.unlockCanvasAndPost(canvas);
+        }
     }
 
     private void clearSurface(SurfaceHolder holder, String reason)
