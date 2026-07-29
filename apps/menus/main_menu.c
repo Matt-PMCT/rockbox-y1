@@ -52,6 +52,7 @@
 #include "disk.h"
 #if (CONFIG_PLATFORM & PLATFORM_ANDROID)
 #include "../firmware/target/hosted/android/brightness-android.h"
+#include "../firmware/target/hosted/android/external-apps-android.h"
 #include "../firmware/target/hosted/android/shutdown-android.h"
 #include "../gui/brightness_picker.h"
 #endif
@@ -577,7 +578,8 @@ static int system_menu_func(void)
 
 static int bluetooth_settings_func(void)
 {
-    system("am start -a android.settings.BLUETOOTH_SETTINGS");
+    if (!android_bluetooth_settings_launch())
+        splash(2 * HZ, "Could not open Bluetooth settings");
     return 0;
 }
 

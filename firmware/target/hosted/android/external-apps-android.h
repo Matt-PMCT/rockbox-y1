@@ -25,6 +25,11 @@ const char* android_external_apps_get_package_name(int index);
  */
 int android_external_apps_launch(int index);
 
+/**
+ * Open the Android Bluetooth settings screen through the Y2-aware launcher
+ */
+int android_bluetooth_settings_launch(void);
+
 #endif
 
 #endif

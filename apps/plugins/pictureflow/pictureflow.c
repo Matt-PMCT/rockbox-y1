@@ -126,6 +126,12 @@ const struct button_mapping pf_context_buttons[] =
     {PF_SELECT,       BUTTON_CENTER,              BUTTON_NONE},
     {PF_BACK,         BUTTON_BOTTOMRIGHT,         BUTTON_NONE},
 #endif
+#if CONFIG_KEYPAD == ANDROID_PAD
+    /* The Y2 delays its physical centre-button click until release. A hold
+     * emits only this repeat event, preserving short select while making the
+     * PictureFlow menu reachable without altering global list/WPS actions. */
+    {PF_MENU,         BUTTON_DPAD_CENTER|BUTTON_REPEAT, BUTTON_NONE},
+#endif
 #if CONFIG_KEYPAD == CREATIVEZV_PAD || CONFIG_KEYPAD == CREATIVEZVM_PAD || \
     CONFIG_KEYPAD == PHILIPS_HDD1630_PAD || \
     CONFIG_KEYPAD == GIGABEAT_PAD || CONFIG_KEYPAD == GIGABEAT_S_PAD || \

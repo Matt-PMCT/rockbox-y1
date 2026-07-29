@@ -134,34 +134,77 @@ public class ExternalAppsManager {
                 "", true, "y2.fmradio"));
     }
 
-    private boolean launchBluetoothSettings() {
+    public boolean launchBluetoothSettings() {
+        Y2Marker.write(context, "BluetoothSettings:trying route=action"
+                + " action=" + Settings.ACTION_BLUETOOTH_SETTINGS);
         Intent intent = new Intent(Settings.ACTION_BLUETOOTH_SETTINGS);
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        if (canResolve(intent)) {
-            context.startActivity(intent);
-            Y2Marker.write(context, "ExternalAppsManager:launched bluetooth settings action");
+        if (tryLaunchBluetoothIntent(intent, "action")) {
             return true;
         }
+
+        Y2Marker.write(context,
+                "BluetoothSettings:trying route=activity-component"
+                + " component=com.android.settings/"
+                + "com.android.settings.Settings$BluetoothSettingsActivity");
         intent = new Intent();
         intent.setComponent(new ComponentName("com.android.settings",
                 "com.android.settings.Settings$BluetoothSettingsActivity"));
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        if (canResolve(intent)) {
-            context.startActivity(intent);
-            Y2Marker.write(context, "ExternalAppsManager:launched bluetooth settings component");
+        if (tryLaunchBluetoothIntent(intent, "activity-component")) {
             return true;
         }
+
+        Y2Marker.write(context,
+                "BluetoothSettings:trying route=activity-alias"
+                + " component=com.android.settings/"
+                + "com.android.settings.bluetooth.BluetoothSettings");
         intent = new Intent();
         intent.setComponent(new ComponentName("com.android.settings",
                 "com.android.settings.bluetooth.BluetoothSettings"));
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        if (canResolve(intent)) {
-            context.startActivity(intent);
-            Y2Marker.write(context, "ExternalAppsManager:launched bluetooth settings alias");
+        if (tryLaunchBluetoothIntent(intent, "activity-alias")) {
             return true;
         }
-        Y2Marker.write(context, "ExternalAppsManager:bluetooth settings unresolved");
+
+        Y2Marker.write(context,
+                "BluetoothSettings:failed all routes unresolved-or-rejected");
         return false;
+    }
+
+    private boolean tryLaunchBluetoothIntent(Intent intent, String route) {
+        ResolveInfo resolved;
+        try {
+            resolved = packageManager.resolveActivity(intent, 0);
+        } catch (RuntimeException e) {
+            Y2Marker.write(context,
+                    "BluetoothSettings:resolve exception route=" + route, e);
+            return false;
+        }
+
+        if (resolved == null || resolved.activityInfo == null) {
+            Y2Marker.write(context,
+                    "BluetoothSettings:unresolved route=" + route);
+            return false;
+        }
+
+        String resolvedComponent = resolved.activityInfo.packageName + "/"
+                + resolved.activityInfo.name;
+        Y2Marker.write(context,
+                "BluetoothSettings:resolved route=" + route
+                + " activity=" + resolvedComponent);
+        try {
+            context.startActivity(intent);
+            Y2Marker.write(context,
+                    "BluetoothSettings:started route=" + route
+                    + " activity=" + resolvedComponent);
+            return true;
+        } catch (RuntimeException e) {
+            Y2Marker.write(context,
+                    "BluetoothSettings:start exception route=" + route
+                    + " activity=" + resolvedComponent, e);
+            return false;
+        }
     }
 
     private boolean launchFMRadio() {

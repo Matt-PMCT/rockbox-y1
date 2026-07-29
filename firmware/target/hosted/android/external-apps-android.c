@@ -18,6 +18,7 @@ static jmethodID android_get_external_apps_count_method = NULL;
 static jmethodID android_get_external_app_name_method = NULL;
 static jmethodID android_get_external_app_package_name_method = NULL;
 static jmethodID android_launch_external_app_method = NULL;
+static jmethodID android_launch_bluetooth_settings_method = NULL;
 
 /* Get the number of installed applications */
 int android_external_apps_get_count(void)
@@ -159,6 +160,35 @@ int android_external_apps_launch(int index)
     }
 
     return (int)result;
+}
+
+int android_bluetooth_settings_launch(void)
+{
+    if (env_ptr == NULL || RockboxService_instance == NULL) {
+        return 0;
+    }
+
+    if (android_launch_bluetooth_settings_method == NULL) {
+        android_launch_bluetooth_settings_method =
+            (*env_ptr)->GetMethodID(env_ptr, RockboxService_class,
+                                    "launchBluetoothSettings", "()Z");
+        if (android_launch_bluetooth_settings_method == NULL) {
+            if ((*env_ptr)->ExceptionCheck(env_ptr))
+                (*env_ptr)->ExceptionClear(env_ptr);
+            return 0;
+        }
+    }
+
+    jboolean result =
+        (*env_ptr)->CallBooleanMethod(env_ptr, RockboxService_instance,
+                                      android_launch_bluetooth_settings_method);
+
+    if ((*env_ptr)->ExceptionCheck(env_ptr)) {
+        (*env_ptr)->ExceptionClear(env_ptr);
+        return 0;
+    }
+
+    return result == JNI_TRUE;
 }
 
 #endif

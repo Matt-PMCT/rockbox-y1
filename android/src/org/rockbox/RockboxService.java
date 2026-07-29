@@ -950,6 +950,31 @@ public class RockboxService extends Service
         return false;
     }
 
+    /**
+     * Open the Y2 Bluetooth settings screen.
+     * Called from the visible Rockbox Settings menu through JNI.
+     */
+    public boolean launchBluetoothSettings()
+    {
+        if (externalAppsManager == null) {
+            externalAppsManager = new ExternalAppsManager(this);
+        }
+
+        Y2Marker.write(this,
+                "BluetoothSettings:request source=rockbox-settings-menu");
+        try {
+            boolean launched = externalAppsManager.launchBluetoothSettings();
+            Y2Marker.write(this,
+                    "BluetoothSettings:result launched=" + launched);
+            return launched;
+        } catch (RuntimeException e) {
+            Y2Marker.write(this,
+                    "BluetoothSettings:service exception", e);
+            Logger.d("Could not launch Bluetooth settings", e);
+            return false;
+        }
+    }
+
     public void shutdownDevice() {
         final Activity activity = getActivity();
         activity.runOnUiThread(new Runnable() {

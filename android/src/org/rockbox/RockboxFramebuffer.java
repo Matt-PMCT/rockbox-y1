@@ -73,7 +73,11 @@ public class RockboxFramebuffer extends SurfaceView
         @Override
         public void run() {
             centerLongPressDetected = true;
-            Log.d("RockboxButton", "Turning off screen...");
+            Log.d("RockboxButton",
+                    "Dispatching center long-press to Rockbox");
+            Y2Marker.write(markerContext,
+                    "RockboxButton:center-long-press dispatched");
+            buttonHandlerRepeat(CENTER_KEYCODE);
         }
     };
 
@@ -281,7 +285,8 @@ public class RockboxFramebuffer extends SurfaceView
             // Only send POWER keyevent if long-press was detected
             if (centerLongPressDetected) {
                 centerLongPressDetected = false;
-                Log.d("RockboxButton", "Center long-press screen toggle disabled for Y2 safe build");
+                Log.d("RockboxButton",
+                        "Center long-press release consumed");
                 return true;
             } 
             else {
