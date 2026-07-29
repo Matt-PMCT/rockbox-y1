@@ -245,6 +245,10 @@ public class RockboxFramebuffer extends SurfaceView
         else {
             if (event.getRepeatCount() > 0)
             {
+                if (event.getRepeatCount() == 1)
+                    Y2Marker.write(markerContext,
+                            "RockboxButton:repeat-start source=framebuffer"
+                            + " keyCode=" + keyCode);
                 return buttonHandlerRepeat(keyCode);
             }
             else

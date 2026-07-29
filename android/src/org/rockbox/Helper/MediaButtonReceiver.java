@@ -23,6 +23,7 @@ package org.rockbox.Helper;
 
 import org.rockbox.RockboxFramebuffer;
 import org.rockbox.RockboxService;
+import org.rockbox.Y2Marker;
 import android.content.BroadcastReceiver;
 import android.content.ComponentName;
 import android.content.Context;
@@ -96,6 +97,10 @@ public class MediaButtonReceiver
                 }
                 else if (key.getAction() == KeyEvent.ACTION_DOWN && key.getRepeatCount() > 0)
                 {   /* handle repeat events */
+                    if (key.getRepeatCount() == 1)
+                        Y2Marker.write(context,
+                                "RockboxButton:repeat-start source=media-receiver"
+                                + " keyCode=" + key.getKeyCode());
                     RockboxService s = RockboxService.getInstance();
                     if (s != null && s.isRockboxRunning())
                     {

@@ -229,6 +229,12 @@ Java_org_rockbox_RockboxFramebuffer_buttonHandlerRepeat(JNIEnv*env, jclass class
             button = dpad_to_button((int)keycode);
         if (!button)
             button = key_to_button(keycode);
+
+        /* DPAD directions are normally emitted as release-only events on
+         * Android. A held key is different: Rockbox's action layer needs a
+         * pure repeat event so WPS seeking can start and the later release
+         * can stop it. */
+        button &= ~BUTTON_REL;
     }
 
     if (button && button != BUTTON_NONE)

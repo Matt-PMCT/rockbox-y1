@@ -30,6 +30,7 @@ import java.io.FileOutputStream;
 import java.io.FileReader;
 import java.io.IOException;
 import java.io.OutputStreamWriter;
+import java.util.Calendar;
 import java.util.Enumeration;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
@@ -39,10 +40,12 @@ import org.rockbox.Helper.RunForegroundManager;
 import org.rockbox.Helper.BrightnessController;
 import org.rockbox.Helper.ExternalAppsManager;
 import android.app.Activity;
+import android.app.AlarmManager;
 import android.app.AlertDialog;
 import android.app.Service;
 import android.content.DialogInterface;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.os.Bundle;
 import android.os.Environment;
 import android.os.Handler;
@@ -967,17 +970,79 @@ public class RockboxService extends Service
         });
     }
 
-    public static void setSystemTimeAsRoot(final String dateString) {
-        new Thread(new Runnable() {
-            @Override
-            public void run() {
-                try {
-                    Log.d("RockboxTime", "Root time set disabled for Y2 safe build: " + dateString);
-                } catch (Exception e) {
-                    Log.e("RockboxTime", "Failed to set date as root: " + e.getMessage());
-                }
+    public static boolean setSystemTime(final String dateString) {
+        RockboxService service = getInstance();
+        if (service == null) {
+            Log.e("RockboxTime", "Cannot set time: RockboxService is not running");
+            return false;
+        }
+
+        try {
+            if (dateString == null || !dateString.matches("\\d{8}\\.\\d{6}")) {
+                Y2Marker.write(service,
+                        "RockboxTime:rejected invalid value=" + dateString);
+                return false;
             }
-        }).start();
+
+            int year = Integer.parseInt(dateString.substring(0, 4));
+            int month = Integer.parseInt(dateString.substring(4, 6));
+            int day = Integer.parseInt(dateString.substring(6, 8));
+            int hour = Integer.parseInt(dateString.substring(9, 11));
+            int minute = Integer.parseInt(dateString.substring(11, 13));
+            int second = Integer.parseInt(dateString.substring(13, 15));
+
+            Calendar requested = Calendar.getInstance();
+            requested.clear();
+            requested.setLenient(false);
+            requested.set(year, month - 1, day, hour, minute, second);
+            long requestedMillis = requested.getTimeInMillis();
+
+            int permission = service.checkCallingOrSelfPermission(
+                    "android.permission.SET_TIME");
+            long beforeMillis = System.currentTimeMillis();
+            Y2Marker.write(service,
+                    "RockboxTime:request value=" + dateString
+                    + " epoch=" + requestedMillis
+                    + " before=" + beforeMillis
+                    + " permission="
+                    + (permission == PackageManager.PERMISSION_GRANTED
+                            ? "granted" : "denied"));
+
+            if (permission != PackageManager.PERMISSION_GRANTED) {
+                Log.e("RockboxTime", "SET_TIME permission denied");
+                return false;
+            }
+
+            AlarmManager alarmManager = (AlarmManager)
+                    service.getSystemService(ALARM_SERVICE);
+            if (alarmManager == null) {
+                Y2Marker.write(service,
+                        "RockboxTime:failed AlarmManager unavailable");
+                return false;
+            }
+
+            alarmManager.setTime(requestedMillis);
+            long afterMillis = System.currentTimeMillis();
+            long differenceMillis = Math.abs(afterMillis - requestedMillis);
+            boolean changed = differenceMillis < 5000;
+            Y2Marker.write(service,
+                    "RockboxTime:result changed=" + changed
+                    + " after=" + afterMillis
+                    + " difference_ms=" + differenceMillis);
+            return changed;
+        } catch (SecurityException e) {
+            Y2Marker.write(service,
+                    "RockboxTime:SET_TIME security exception", e);
+            Log.e("RockboxTime", "SET_TIME permission rejected", e);
+        } catch (IllegalArgumentException e) {
+            Y2Marker.write(service,
+                    "RockboxTime:invalid date value=" + dateString, e);
+            Log.e("RockboxTime", "Invalid date value " + dateString, e);
+        } catch (RuntimeException e) {
+            Y2Marker.write(service, "RockboxTime:unexpected failure", e);
+            Log.e("RockboxTime", "Unexpected failure setting time", e);
+        }
+        return false;
     }
 
     private void copyViewersFolder(String sourceDir, String destDir) {

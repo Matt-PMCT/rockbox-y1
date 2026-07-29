@@ -53,19 +53,48 @@ void android_rtc_set_pending_time(const struct tm* tm) {
     }
 }
 
-void android_rtc_commit_pending_time(void) {
-    if (!pending_tm_valid) return;
+bool android_rtc_commit_pending_time(void) {
+    if (!pending_tm_valid)
+        return false;
+
+    bool result = false;
     char datecmd[32];
     snprintf(datecmd, sizeof(datecmd), "%04d%02d%02d.%02d%02d%02d",
         pending_tm.tm_year + 1900, pending_tm.tm_mon + 1, pending_tm.tm_mday,
         pending_tm.tm_hour, pending_tm.tm_min, pending_tm.tm_sec);
     JNIEnv* env = getJavaEnvironment();
+    if (!env)
+        goto done;
+
     jclass cls = (*env)->FindClass(env, "org/rockbox/RockboxService");
-    jmethodID mid = (*env)->GetStaticMethodID(env, cls, "setSystemTimeAsRoot", "(Ljava/lang/String;)V");
+    if (!cls || (*env)->ExceptionCheck(env))
+        goto clear_exception;
+
+    jmethodID mid = (*env)->GetStaticMethodID(env, cls, "setSystemTime",
+                                             "(Ljava/lang/String;)Z");
+    if (!mid || (*env)->ExceptionCheck(env))
+        goto clear_exception;
+
     jstring jdatestr = (*env)->NewStringUTF(env, datecmd);
-    (*env)->CallStaticVoidMethod(env, cls, mid, jdatestr);
+    if (!jdatestr || (*env)->ExceptionCheck(env))
+        goto clear_exception;
+
+    result = (*env)->CallStaticBooleanMethod(env, cls, mid, jdatestr);
+    if ((*env)->ExceptionCheck(env))
+    {
+        result = false;
+        (*env)->ExceptionClear(env);
+    }
     (*env)->DeleteLocalRef(env, jdatestr);
+
+done:
     pending_tm_valid = 0;
+    return result;
+
+clear_exception:
+    if ((*env)->ExceptionCheck(env))
+        (*env)->ExceptionClear(env);
+    goto done;
 }
 #endif
 
