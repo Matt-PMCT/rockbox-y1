@@ -33,8 +33,6 @@
 #include "android_keyevents.h"
 #include "settings.h"
 
-extern volatile long current_tick;
-
 extern JNIEnv *env_ptr;
 extern jclass  RockboxService_class;
 extern jobject RockboxService_instance;
@@ -45,8 +43,6 @@ JNIEXPORT void JNICALL Java_org_rockbox_RockboxFramebuffer_triggerVibrationNativ
 static int last_y, last_x;
 static int last_btns;
 static int held_buttons = 0;
-static long last_dpad_press_time = 0;
-static int dpad_press_count = 0;
 
 static enum {
     STATE_UNKNOWN,
@@ -85,62 +81,38 @@ Java_org_rockbox_RockboxFramebuffer_buttonHandler(JNIEnv*env, jclass class,
 
     unsigned button = 0;
 
-    /* Trigger vibration for DPAD buttons with adaptive intensity */
-    if ((keycode == KEYCODE_DPAD_UP || keycode == KEYCODE_DPAD_DOWN) && global_settings.wheel_vibration_intensity > 0)
+    /* Trigger one deterministic vibration on key-down. The setting stores
+     * an index into RockboxFramebuffer's 0..50 ms duration table. */
+    if (state && (keycode == KEYCODE_DPAD_UP || keycode == KEYCODE_DPAD_DOWN)
+            && global_settings.wheel_vibration_intensity > 0)
     {
-        long current_time = current_tick;
-        long time_since_last_press = current_time - last_dpad_press_time;
-        
-        /* Track button press frequency */
-        if (time_since_last_press < HZ/6.5) /* Within 1/4 second of last press */
-        {
-            dpad_press_count++;
-        } else {
-            dpad_press_count = 1; /* Reset counter if more than 1/4 second has passed */
-        }
-        last_dpad_press_time = current_time;
-        
-        /* Calculate adaptive boost based on press frequency to simulate haptic feedback*/
-        int boost_duration = 0;
-        
-        if (dpad_press_count < 3) {
-            boost_duration = 20;
-        } else if (dpad_press_count >= 3 && dpad_press_count < 7) {
-            boost_duration = 8;
-        } else if (dpad_press_count >= 7 && dpad_press_count < 15) {
-            boost_duration = 2;
-        } else if (dpad_press_count >= 15 && dpad_press_count < 20) {
-            boost_duration = 0;
-        }
-        else if (dpad_press_count >= 20) {
-            boost_duration = 0;
-        }
-        /* Log the current press count and boost */
-        // if (env_ptr) {
-        //         jclass log_class = (*env_ptr)->FindClass(env_ptr, "android/util/Log");
-        //         if (log_class) {
-        //             jmethodID log_method = (*env_ptr)->GetStaticMethodID(env_ptr, log_class, "d", "(Ljava/lang/String;Ljava/lang/String;)I");
-        //             if (log_method) {
-        //                 jstring tag = (*env_ptr)->NewStringUTF(env_ptr, "RockboxButton");
-        //                 char msg[100];
-        //                 snprintf(msg, sizeof(msg), "Press count: %d, Boost: %dms", dpad_press_count, boost_duration);
-        //                 jstring jmsg = (*env_ptr)->NewStringUTF(env_ptr, msg);
-        //                 (*env_ptr)->CallStaticIntMethod(env_ptr, log_class, log_method, tag, jmsg);
-        //             }
-        //         }
-        //     }        
-        Java_org_rockbox_RockboxFramebuffer_triggerVibrationNative(env, class, global_settings.wheel_vibration_intensity, boost_duration);
+        Java_org_rockbox_RockboxFramebuffer_triggerVibrationNative(
+            env, class, global_settings.wheel_vibration_intensity, 0);
+    }
 
+    /* D-pad keys need an explicit press/repeat/release queue sequence.
+     * Without the initial press, action.c cannot distinguish a short skip
+     * from a held seek. Do not also expose these events through last_btns,
+     * which would let the polling layer generate a duplicate sequence. */
+    button = dpad_to_button((int)keycode);
+    if (button)
+    {
+        unsigned base_button = button & ~BUTTON_REL;
+        wait_rockbox_ready();
+        reset_poweroff_timer();
+        if (state) {
+            button_queue_post(base_button, 0);
+        } else {
+            button_queue_post(base_button | BUTTON_REL, 0);
+        }
+        return true;
     }
 
     if (!state)
     {
         button = multimedia_to_button((int)keycode);
-        if (!button)
-            button = dpad_to_button((int)keycode);
         if (button)
         {
-            /* ensure button_queue can be safely posted to */
             wait_rockbox_ready();
             reset_poweroff_timer();
             button_queue_post(button, 0);
@@ -198,6 +170,12 @@ Java_org_rockbox_RockboxFramebuffer_triggerVibrationNative(JNIEnv* env, jclass c
             }
         }
     }
+}
+
+void android_haptic_setting_apply(int setting_index)
+{
+    Java_org_rockbox_RockboxFramebuffer_triggerVibrationNative(
+        env_ptr, RockboxService_class, setting_index, 0);
 }
 
 /*
@@ -259,6 +237,12 @@ void button_init_device(void)
     e->NewObject(env_ptr, class,         
                         constructor,
                         RockboxService_instance);
+    jmethodID report_native = e->GetMethodID(
+        env_ptr, RockboxService_class, "reportNativeCoreReady", "()V");
+    if (report_native)
+        e->CallVoidMethod(env_ptr, RockboxService_instance, report_native);
+    if (e->ExceptionCheck(env_ptr))
+        e->ExceptionClear(env_ptr);
     /* when reaching this point, rockbox can be considered ready because the
      * input system (button.c) is initialized. This implies the kernel and threading
      * is up and running */

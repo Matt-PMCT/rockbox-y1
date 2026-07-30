@@ -995,13 +995,8 @@ public class RockboxService extends Service
         });
     }
 
-    public static boolean setSystemTime(final String dateString) {
-        RockboxService service = getInstance();
-        if (service == null) {
-            Log.e("RockboxTime", "Cannot set time: RockboxService is not running");
-            return false;
-        }
-
+    public boolean setSystemTime(final String dateString) {
+        RockboxService service = this;
         try {
             if (dateString == null || !dateString.matches("\\d{8}\\.\\d{6}")) {
                 Y2Marker.write(service,
@@ -1068,6 +1063,11 @@ public class RockboxService extends Service
             Log.e("RockboxTime", "Unexpected failure setting time", e);
         }
         return false;
+    }
+
+    public void reportNativeCoreReady() {
+        Y2Marker.write(this,
+                "NativeCore:ready build=91 versionCode=91");
     }
 
     private void copyViewersFolder(String sourceDir, String destDir) {

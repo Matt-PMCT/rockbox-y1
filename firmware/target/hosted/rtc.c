@@ -39,62 +39,42 @@
 #include <jni.h>
 #define _SYSTEM_WITH_JNI
 #include "system-target.h"
-#include <pthread.h>
-#include <stdio.h>
-static struct tm pending_tm;
-static int pending_tm_valid = 0;
+extern JNIEnv *env_ptr;
+extern jclass RockboxService_class;
+extern jobject RockboxService_instance;
 
-void android_rtc_set_pending_time(const struct tm* tm) {
-    if (tm) {
-        pending_tm = *tm;
-        pending_tm_valid = 1;
-    } else {
-        pending_tm_valid = 0;
-    }
-}
+static int android_rtc_write_datetime(const struct tm *tm)
+{
+    if (!env_ptr || !RockboxService_class || !RockboxService_instance)
+        return -1;
 
-bool android_rtc_commit_pending_time(void) {
-    if (!pending_tm_valid)
-        return false;
+    char value[32];
+    snprintf(value, sizeof(value), "%04d%02d%02d.%02d%02d%02d",
+             tm->tm_year + 1900, tm->tm_mon + 1, tm->tm_mday,
+             tm->tm_hour, tm->tm_min, tm->tm_sec);
 
-    bool result = false;
-    char datecmd[32];
-    snprintf(datecmd, sizeof(datecmd), "%04d%02d%02d.%02d%02d%02d",
-        pending_tm.tm_year + 1900, pending_tm.tm_mon + 1, pending_tm.tm_mday,
-        pending_tm.tm_hour, pending_tm.tm_min, pending_tm.tm_sec);
-    JNIEnv* env = getJavaEnvironment();
-    if (!env)
-        goto done;
+    jmethodID method = (*env_ptr)->GetMethodID(
+        env_ptr, RockboxService_class, "setSystemTime",
+        "(Ljava/lang/String;)Z");
+    if (!method || (*env_ptr)->ExceptionCheck(env_ptr))
+        goto failure;
 
-    jclass cls = (*env)->FindClass(env, "org/rockbox/RockboxService");
-    if (!cls || (*env)->ExceptionCheck(env))
-        goto clear_exception;
+    jstring date = (*env_ptr)->NewStringUTF(env_ptr, value);
+    if (!date || (*env_ptr)->ExceptionCheck(env_ptr))
+        goto failure;
 
-    jmethodID mid = (*env)->GetStaticMethodID(env, cls, "setSystemTime",
-                                             "(Ljava/lang/String;)Z");
-    if (!mid || (*env)->ExceptionCheck(env))
-        goto clear_exception;
+    jboolean changed = (*env_ptr)->CallBooleanMethod(
+        env_ptr, RockboxService_instance, method, date);
+    (*env_ptr)->DeleteLocalRef(env_ptr, date);
+    if ((*env_ptr)->ExceptionCheck(env_ptr))
+        goto failure;
 
-    jstring jdatestr = (*env)->NewStringUTF(env, datecmd);
-    if (!jdatestr || (*env)->ExceptionCheck(env))
-        goto clear_exception;
+    return changed == JNI_TRUE ? 0 : -1;
 
-    result = (*env)->CallStaticBooleanMethod(env, cls, mid, jdatestr);
-    if ((*env)->ExceptionCheck(env))
-    {
-        result = false;
-        (*env)->ExceptionClear(env);
-    }
-    (*env)->DeleteLocalRef(env, jdatestr);
-
-done:
-    pending_tm_valid = 0;
-    return result;
-
-clear_exception:
-    if ((*env)->ExceptionCheck(env))
-        (*env)->ExceptionClear(env);
-    goto done;
+failure:
+    if ((*env_ptr)->ExceptionCheck(env_ptr))
+        (*env_ptr)->ExceptionClear(env_ptr);
+    return -1;
 }
 #endif
 
@@ -113,7 +93,9 @@ int rtc_read_datetime(struct tm *tm)
 
 int rtc_write_datetime(const struct tm *tm)
 {
-#if !defined(WIN32) && !defined(__APPLE__)
+#if defined(__ANDROID__)
+    return android_rtc_write_datetime(tm);
+#elif !defined(WIN32) && !defined(__APPLE__)
     struct timeval tv;
     struct tm *tm_time;
 

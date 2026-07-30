@@ -42,10 +42,7 @@
 #endif
 #include "font.h"
 #include "system.h"
-
-#ifdef SAMSUNG_YH820
 #include "splash.h"
-#endif
 
 static int timedate_set(void)
 {
@@ -75,8 +72,11 @@ static int timedate_set(void)
 
     result = (int)set_time_screen(str(LANG_SET_TIME), &tm, true);
 
-    if(tm.tm_year != -1) {
-        set_time(&tm);
+    if (!result && tm.tm_year != -1) {
+        if (set_time(&tm) == 0)
+            splash(HZ, "Time and date saved");
+        else
+            splash(2 * HZ, "Time/date not saved - check debug log");
     }
     return result;
 }
