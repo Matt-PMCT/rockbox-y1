@@ -168,6 +168,24 @@ public class ExternalAppsManager {
         }
 
         Y2Marker.write(context,
+                "BluetoothSettings:trying route=wireless-action"
+                + " action=" + Settings.ACTION_WIRELESS_SETTINGS);
+        intent = new Intent(Settings.ACTION_WIRELESS_SETTINGS);
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        if (tryLaunchBluetoothIntent(intent, "wireless-action")) {
+            return true;
+        }
+
+        Y2Marker.write(context,
+                "BluetoothSettings:trying route=settings-action"
+                + " action=" + Settings.ACTION_SETTINGS);
+        intent = new Intent(Settings.ACTION_SETTINGS);
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        if (tryLaunchBluetoothIntent(intent, "settings-action")) {
+            return true;
+        }
+
+        Y2Marker.write(context,
                 "BluetoothSettings:failed all routes unresolved-or-rejected");
         return false;
     }
@@ -182,14 +200,11 @@ public class ExternalAppsManager {
             return false;
         }
 
-        if (resolved == null || resolved.activityInfo == null) {
-            Y2Marker.write(context,
-                    "BluetoothSettings:unresolved route=" + route);
-            return false;
+        String resolvedComponent = "<unresolved>";
+        if (resolved != null && resolved.activityInfo != null) {
+            resolvedComponent = resolved.activityInfo.packageName + "/"
+                    + resolved.activityInfo.name;
         }
-
-        String resolvedComponent = resolved.activityInfo.packageName + "/"
-                + resolved.activityInfo.name;
         Y2Marker.write(context,
                 "BluetoothSettings:resolved route=" + route
                 + " activity=" + resolvedComponent);

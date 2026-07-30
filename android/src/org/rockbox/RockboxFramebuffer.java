@@ -60,7 +60,7 @@ public class RockboxFramebuffer extends SurfaceView
     private boolean notifiedRouteShield;
 
     private static final int[] duration_mapping = {
-        0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50
+        0, 25, 40, 55, 70, 90, 115, 140, 170, 195, 220
     };
 
     private static final int CENTER_KEYCODE = KeyEvent.KEYCODE_ENTER; // 66
@@ -333,6 +333,11 @@ public class RockboxFramebuffer extends SurfaceView
         try {
             Vibrator vibrator = (Vibrator) context.getSystemService(Context.VIBRATOR_SERVICE);
             if (vibrator != null) {
+                boolean hasVibrator = true;
+                try {
+                    hasVibrator = vibrator.hasVibrator();
+                } catch (Throwable ignored) {
+                }
                 int safeIndex = Math.max(0,
                         Math.min(baseDuration, duration_mapping.length - 1));
                 int base_ms = duration_mapping[safeIndex];
@@ -342,14 +347,17 @@ public class RockboxFramebuffer extends SurfaceView
                         "HapticFeedback:request setting_index=" + safeIndex
                         + " base_ms=" + base_ms
                         + " boost_ms=" + boost_ms
-                        + " total_ms=" + total_ms);
-                if (total_ms > 0)
+                        + " total_ms=" + total_ms
+                        + " hasVibrator=" + hasVibrator);
+                if (hasVibrator && total_ms > 0)
                     vibrator.vibrate(total_ms);
             } else {
                 android.util.Log.e("RockboxFramebuffer", "Vibrator is null");
+                Y2Marker.write(context, "HapticFeedback:failed vibrator=null");
             }
         } catch (Exception e) {
             android.util.Log.e("RockboxFramebuffer", "Vibration error: " + e.getMessage());
+            Y2Marker.write(context, "HapticFeedback:exception", e);
         }
     }
     public void surfaceChanged(SurfaceHolder holder, int format, int width, int height)

@@ -82,7 +82,7 @@ Java_org_rockbox_RockboxFramebuffer_buttonHandler(JNIEnv*env, jclass class,
     unsigned button = 0;
 
     /* Trigger one deterministic vibration on key-down. The setting stores
-     * an index into RockboxFramebuffer's 0..50 ms duration table. */
+     * an index into RockboxFramebuffer's bounded duration table. */
     if (state && (keycode == KEYCODE_DPAD_UP || keycode == KEYCODE_DPAD_DOWN)
             && global_settings.wheel_vibration_intensity > 0)
     {

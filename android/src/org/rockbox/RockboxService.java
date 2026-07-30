@@ -61,8 +61,8 @@ import android.util.Log;
 
 public class RockboxService extends Service
 {
-    private static final String Y2_CONFIG_VERSION = "26";
-    private static final String Y2_RESOURCE_VERSION = "23";
+    private static final String Y2_CONFIG_VERSION = "27";
+    private static final String Y2_RESOURCE_VERSION = "24";
     private static final String Y2_RESOURCE_MARKER = "y2_resource_version.txt";
     private static final String[] Y2_REQUIRED_RESOURCE_FILES = {
         "themes/iClassic-MOD.cfg",
@@ -266,7 +266,8 @@ public class RockboxService extends Service
                             "RockboxService:System.loadLibrary rockbox begin");
                     System.loadLibrary("rockbox");
                     Y2Marker.write(RockboxService.this,
-                            "RockboxService:System.loadLibrary rockbox success");
+                            "RockboxService:System.loadLibrary rockbox success"
+                            + " build=92 versionCode=92");
                     putResult(RESULT_LIB_LOADED, bdata);
                     Y2Marker.write(RockboxService.this,
                             "RockboxService:RESULT_LIB_LOADED sent");
@@ -353,7 +354,7 @@ public class RockboxService extends Service
                 File rockboxConfig = new File(Environment.getExternalStorageDirectory(), ".rockbox/config.cfg");
                 if (shouldWriteDefaultConfig(rockboxConfig)) {
                     Y2Marker.write(RockboxService.this,
-                            "RockboxService:writing v26 default config path="
+                            "RockboxService:writing v27 default config path="
                             + rockboxConfig.getAbsolutePath());
                     File rbDir = new File(rockboxConfig.getParent());
                     if (!rbDir.exists())
@@ -496,7 +497,7 @@ public class RockboxService extends Service
             strm.write("qs right: repeat\n");
             strm.write("qs bottom: -\n");
             strm.write("lang: /.rockbox/langs/" + getString(R.string.rockbox_language_file) + "\n");
-            strm.write("wheel vibration intensity: 15\n");
+            strm.write("wheel vibration intensity: 5\n");
         } finally {
             strm.close();
         }
@@ -1067,7 +1068,7 @@ public class RockboxService extends Service
 
     public void reportNativeCoreReady() {
         Y2Marker.write(this,
-                "NativeCore:ready build=91 versionCode=91");
+                "NativeCore:ready build=92 versionCode=92");
     }
 
     private void copyViewersFolder(String sourceDir, String destDir) {

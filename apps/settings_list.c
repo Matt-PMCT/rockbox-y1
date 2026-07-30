@@ -2343,9 +2343,9 @@ const struct settings_list settings[] = {
     OFFON_SETTING(0, playback_log, LANG_LOGGING, false, "play log", NULL),
 #if (CONFIG_PLATFORM & PLATFORM_ANDROID)
     CHOICE_SETTING(0, wheel_vibration_intensity, LANG_WHEEL_VIBRATIONS, 5,
-                   "wheel vibration intensity", "0,5,10,15,20,25,30,35,40,45,50",
+                   "wheel vibration intensity", "0,25,40,55,70,90,115,140,170,195,220",
                    android_haptic_setting_apply, 11,
-                   "0ms", "5ms", "10ms", "15ms", "20ms", "25ms", "30ms", "35ms", "40ms", "45ms", "50ms"),
+                   "0ms", "25ms", "40ms", "55ms", "70ms", "90ms", "115ms", "140ms", "170ms", "195ms", "220ms"),
 #endif
 };
 

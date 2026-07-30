@@ -58,7 +58,8 @@ static const struct button_mapping button_context_standard[]  = {
 
 static const struct button_mapping button_context_wps[]  = {
     { ACTION_WPS_BROWSE,        BUTTON_BACK|BUTTON_REL,             BUTTON_NONE },
-    { ACTION_WPS_MENU,          BUTTON_DPAD_CENTER|BUTTON_REL,      BUTTON_NONE },
+    { ACTION_WPS_PLAY,          BUTTON_DPAD_CENTER|BUTTON_REL,      BUTTON_NONE },
+    { ACTION_WPS_MENU,          BUTTON_MENU|BUTTON_REL,             BUTTON_NONE },
     { ACTION_WPS_CONTEXT,       BUTTON_BACK|BUTTON_REPEAT,          BUTTON_NONE },
     { ACTION_WPS_VOLUP,         BUTTON_VOL_UP,                      BUTTON_NONE },
     { ACTION_WPS_VOLUP,         BUTTON_VOL_UP|BUTTON_REPEAT,        BUTTON_NONE },

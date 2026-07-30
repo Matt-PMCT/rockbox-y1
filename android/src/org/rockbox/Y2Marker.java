@@ -12,11 +12,11 @@ import java.io.StringWriter;
 import java.util.HashSet;
 
 public final class Y2Marker {
-    private static final String BUILD_VERSION = "91-runtime-fixes";
+    private static final String BUILD_VERSION = "92-runtime-repair";
     private static final String MARKER_NAME =
-            "y2_rockbox_v91_runtime_fixes_marker.txt";
+            "y2_rockbox_v92_runtime_repair_marker.txt";
     private static final String DEBUG_NAME =
-            "y2_rockbox_v91_runtime_fixes_snapshot.txt";
+            "y2_rockbox_v92_runtime_repair_snapshot.txt";
     private static boolean exceptionHandlerInstalled = false;
 
     private Y2Marker() {
