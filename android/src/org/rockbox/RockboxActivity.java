@@ -233,6 +233,12 @@ public class RockboxActivity extends Activity
                 | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON);
         setVisible(true);
         setServiceActivity(true);
+        new Handler().postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                RockboxPCM.refreshBluetoothRoute("activity-resume");
+            }
+        }, 500L);
         if (framebufferAttached && Y2BootState.isUsbStorageWindowActive(this)) {
             new Handler().postDelayed(new Runnable() {
                 @Override

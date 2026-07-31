@@ -90,8 +90,20 @@ JNI_OnLoad(JavaVM *vm, void* reserved)
 
 JNIEnv* getJavaEnvironment(void)
 {
-    JNIEnv* env;
-    (*vm_ptr)->GetEnv(vm_ptr, (void**) &env, JNI_VERSION_1_2);
+    JNIEnv* env = NULL;
+    if (!vm_ptr)
+        return NULL;
+
+    jint result = (*vm_ptr)->GetEnv(vm_ptr, (void**) &env, JNI_VERSION_1_2);
+    if (result == JNI_EDETACHED)
+    {
+        if ((*vm_ptr)->AttachCurrentThread(vm_ptr, &env, NULL) != JNI_OK)
+            return NULL;
+    }
+    else if (result != JNI_OK)
+    {
+        return NULL;
+    }
     return env;
 }
 
@@ -111,8 +123,17 @@ Java_org_rockbox_RockboxService_main(JNIEnv *env, jobject this)
     {
         env_ptr = env;
 
-        RockboxService_instance = this;
-        RockboxService_class = (*env)->GetObjectClass(env, this);
+        if (RockboxService_instance)
+            (*env)->DeleteGlobalRef(env, RockboxService_instance);
+        if (RockboxService_class)
+            (*env)->DeleteGlobalRef(env, RockboxService_class);
+
+        RockboxService_instance = (*env)->NewGlobalRef(env, this);
+        jclass local_class = (*env)->GetObjectClass(env, this);
+        RockboxService_class = local_class
+            ? (*env)->NewGlobalRef(env, local_class) : NULL;
+        if (local_class)
+            (*env)->DeleteLocalRef(env, local_class);
 
         main();
     }

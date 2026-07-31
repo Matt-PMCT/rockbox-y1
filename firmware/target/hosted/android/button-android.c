@@ -23,6 +23,7 @@
 #include <jni.h>
 #include <stdbool.h>
 #include <stdio.h>
+#define _SYSTEM_WITH_JNI /* for getJavaEnvironment */
 #include "button.h"
 #include "buttonmap.h"
 #include "config.h"
@@ -152,30 +153,38 @@ Java_org_rockbox_RockboxFramebuffer_buttonHandler(JNIEnv*env, jclass class,
 JNIEXPORT void JNICALL
 Java_org_rockbox_RockboxFramebuffer_triggerVibrationNative(JNIEnv* env, jclass class, jint baseDuration, jint boostDuration)
 {
-    (void)env;
     (void)class;
-    
+
     /* Call the Java method to trigger vibration with base duration and boost */
-    if (env_ptr && RockboxService_instance) {
-        jclass framebuffer_class = (*env_ptr)->FindClass(env_ptr, "org/rockbox/RockboxFramebuffer");
+    JNIEnv *call_env = env ? env : getJavaEnvironment();
+    if (call_env && RockboxService_instance) {
+        jclass framebuffer_class = (*call_env)->FindClass(call_env, "org/rockbox/RockboxFramebuffer");
         if (framebuffer_class) {
-            jmethodID trigger_vibration_method = (*env_ptr)->GetStaticMethodID(env_ptr, framebuffer_class, 
+            jmethodID trigger_vibration_method = (*call_env)->GetStaticMethodID(call_env, framebuffer_class,
                 "triggerVibration", "(Landroid/content/Context;II)V");
             if (trigger_vibration_method) {
-                (*env_ptr)->CallStaticVoidMethod(env_ptr, framebuffer_class, trigger_vibration_method, RockboxService_instance, baseDuration, boostDuration);
+                (*call_env)->CallStaticVoidMethod(call_env, framebuffer_class,
+                    trigger_vibration_method, RockboxService_instance,
+                    baseDuration, boostDuration);
                 /* Clear any JNI exceptions that might have occurred */
-                if ((*env_ptr)->ExceptionCheck(env_ptr)) {
-                    (*env_ptr)->ExceptionClear(env_ptr);
+                if ((*call_env)->ExceptionCheck(call_env)) {
+                    (*call_env)->ExceptionClear(call_env);
                 }
             }
+            (*call_env)->DeleteLocalRef(call_env, framebuffer_class);
         }
     }
 }
 
 void android_haptic_setting_apply(int setting_index)
 {
+    if (setting_index < 0)
+        setting_index = 0;
+    else if (setting_index > 10)
+        setting_index = 10;
+    global_settings.wheel_vibration_intensity = setting_index;
     Java_org_rockbox_RockboxFramebuffer_triggerVibrationNative(
-        env_ptr, RockboxService_class, setting_index, 0);
+        getJavaEnvironment(), RockboxService_class, setting_index, -1);
 }
 
 /*

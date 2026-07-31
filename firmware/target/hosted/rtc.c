@@ -39,41 +39,72 @@
 #include <jni.h>
 #define _SYSTEM_WITH_JNI
 #include "system-target.h"
-extern JNIEnv *env_ptr;
 extern jclass RockboxService_class;
 extern jobject RockboxService_instance;
 
+static void android_rtc_report(JNIEnv *env, const char *stage,
+                               const char *value)
+{
+    if (!env || !RockboxService_class || !RockboxService_instance)
+        return;
+
+    jmethodID method = (*env)->GetMethodID(
+        env, RockboxService_class, "reportTimeBridge",
+        "(Ljava/lang/String;Ljava/lang/String;)V");
+    if (!method || (*env)->ExceptionCheck(env))
+    {
+        if ((*env)->ExceptionCheck(env))
+            (*env)->ExceptionClear(env);
+        return;
+    }
+
+    jstring java_stage = (*env)->NewStringUTF(env, stage ? stage : "unknown");
+    jstring java_value = (*env)->NewStringUTF(env, value ? value : "");
+    if (java_stage && java_value && !(*env)->ExceptionCheck(env))
+        (*env)->CallVoidMethod(env, RockboxService_instance, method,
+                               java_stage, java_value);
+    if (java_stage)
+        (*env)->DeleteLocalRef(env, java_stage);
+    if (java_value)
+        (*env)->DeleteLocalRef(env, java_value);
+    if ((*env)->ExceptionCheck(env))
+        (*env)->ExceptionClear(env);
+}
+
 static int android_rtc_write_datetime(const struct tm *tm)
 {
-    if (!env_ptr || !RockboxService_class || !RockboxService_instance)
+    JNIEnv *env = getJavaEnvironment();
+    if (!env || !RockboxService_class || !RockboxService_instance)
         return -1;
 
     char value[32];
     snprintf(value, sizeof(value), "%04d%02d%02d.%02d%02d%02d",
              tm->tm_year + 1900, tm->tm_mon + 1, tm->tm_mday,
              tm->tm_hour, tm->tm_min, tm->tm_sec);
+    android_rtc_report(env, "native-entry", value);
 
-    jmethodID method = (*env_ptr)->GetMethodID(
-        env_ptr, RockboxService_class, "setSystemTime",
+    jmethodID method = (*env)->GetMethodID(
+        env, RockboxService_class, "setSystemTime",
         "(Ljava/lang/String;)Z");
-    if (!method || (*env_ptr)->ExceptionCheck(env_ptr))
+    if (!method || (*env)->ExceptionCheck(env))
         goto failure;
 
-    jstring date = (*env_ptr)->NewStringUTF(env_ptr, value);
-    if (!date || (*env_ptr)->ExceptionCheck(env_ptr))
+    jstring date = (*env)->NewStringUTF(env, value);
+    if (!date || (*env)->ExceptionCheck(env))
         goto failure;
 
-    jboolean changed = (*env_ptr)->CallBooleanMethod(
-        env_ptr, RockboxService_instance, method, date);
-    (*env_ptr)->DeleteLocalRef(env_ptr, date);
-    if ((*env_ptr)->ExceptionCheck(env_ptr))
+    jboolean changed = (*env)->CallBooleanMethod(
+        env, RockboxService_instance, method, date);
+    (*env)->DeleteLocalRef(env, date);
+    if ((*env)->ExceptionCheck(env))
         goto failure;
 
     return changed == JNI_TRUE ? 0 : -1;
 
 failure:
-    if ((*env_ptr)->ExceptionCheck(env_ptr))
-        (*env_ptr)->ExceptionClear(env_ptr);
+    if ((*env)->ExceptionCheck(env))
+        (*env)->ExceptionClear(env);
+    android_rtc_report(env, "native-jni-failure", value);
     return -1;
 }
 #endif

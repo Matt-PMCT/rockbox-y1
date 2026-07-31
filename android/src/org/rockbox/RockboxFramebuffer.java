@@ -341,10 +341,13 @@ public class RockboxFramebuffer extends SurfaceView
                 int safeIndex = Math.max(0,
                         Math.min(baseDuration, duration_mapping.length - 1));
                 int base_ms = duration_mapping[safeIndex];
-                int boost_ms = boostDuration;
+                String source = boostDuration < 0
+                        ? "setting-preview" : "wheel";
+                int boost_ms = Math.max(0, boostDuration);
                 int total_ms = base_ms + boost_ms;
                 Y2Marker.write(context,
-                        "HapticFeedback:request setting_index=" + safeIndex
+                        "HapticFeedback:request source=" + source
+                        + " setting_index=" + safeIndex
                         + " base_ms=" + base_ms
                         + " boost_ms=" + boost_ms
                         + " total_ms=" + total_ms

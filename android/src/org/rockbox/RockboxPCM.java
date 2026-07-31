@@ -23,6 +23,8 @@ package org.rockbox;
 
 import java.util.Arrays;
 import org.rockbox.Helper.Logger;
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothProfile;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -46,6 +48,8 @@ public class RockboxPCM extends AudioTrack
     private AudioManager audiomanager;
     private RockboxService rbservice;
     private byte[] raw_data;
+    private static volatile RockboxPCM currentInstance;
+    private BroadcastReceiver routeReceiver;
 
     private int refillmark;
     private int maxstreamvolume;
@@ -81,6 +85,114 @@ public class RockboxPCM extends AudioTrack
 
         setupVolumeHandler();
         postVolume(audiomanager.getStreamVolume(streamtype));
+        currentInstance = this;
+        setupBluetoothRouteHandler();
+        refreshBluetoothRoute("pcm-created");
+    }
+
+    public static void refreshBluetoothRoute(String reason)
+    {
+        RockboxPCM pcm = currentInstance;
+        if (pcm == null)
+        {
+            RockboxService service = RockboxService.getInstance();
+            if (service != null)
+                Y2Marker.write(service, "BluetoothAudio:route skipped reason="
+                        + reason + " pcm=null");
+            return;
+        }
+        pcm.refreshBluetoothRouteInternal(reason);
+    }
+
+    private void setupBluetoothRouteHandler()
+    {
+        routeReceiver = new BroadcastReceiver()
+        {
+            @Override
+            public void onReceive(Context context, Intent intent)
+            {
+                String action = intent == null ? "null" : intent.getAction();
+                int state = intent == null ? -1 : intent.getIntExtra(
+                        BluetoothProfile.EXTRA_STATE, -1);
+                Y2Marker.write(rbservice, "BluetoothAudio:broadcast action="
+                        + action + " state=" + state);
+                refreshBluetoothRoute("broadcast:" + action);
+            }
+        };
+
+        IntentFilter filter = new IntentFilter();
+        filter.addAction("android.bluetooth.a2dp.profile.action.CONNECTION_STATE_CHANGED");
+        filter.addAction(BluetoothAdapter.ACTION_CONNECTION_STATE_CHANGED);
+        filter.addAction(Intent.ACTION_HEADSET_PLUG);
+        try
+        {
+            rbservice.registerReceiver(routeReceiver, filter);
+        }
+        catch (Throwable t)
+        {
+            Y2Marker.write(rbservice,
+                    "BluetoothAudio:receiver registration failed", t);
+        }
+    }
+
+    private synchronized void refreshBluetoothRouteInternal(String reason)
+    {
+        try
+        {
+            BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
+            int a2dpProfileState = adapter == null
+                    ? BluetoothProfile.STATE_DISCONNECTED
+                    : adapter.getProfileConnectionState(BluetoothProfile.A2DP);
+            boolean a2dpConnected =
+                    a2dpProfileState == BluetoothProfile.STATE_CONNECTED;
+            boolean wasPlaying = getPlayState() == AudioTrack.PLAYSTATE_PLAYING;
+
+            Y2Marker.write(rbservice, "BluetoothAudio:route before reason=" + reason
+                    + " adapter=" + (adapter != null)
+                    + " profileState=" + a2dpProfileState
+                    + " a2dpOn=" + audiomanager.isBluetoothA2dpOn()
+                    + " wired=" + audiomanager.isWiredHeadsetOn()
+                    + " speaker=" + audiomanager.isSpeakerphoneOn()
+                    + " mode=" + audiomanager.getMode()
+                    + " playing=" + wasPlaying
+                    + " trackState=" + getState());
+
+            if (a2dpConnected)
+            {
+                /* Android 4.4 normally switches STREAM_MUSIC automatically.
+                 * This vendor build leaves an existing AudioTrack on the old
+                 * output, so explicitly restore the media route and restart
+                 * the track at its current PCM position. */
+                audiomanager.setMode(AudioManager.MODE_NORMAL);
+                audiomanager.setSpeakerphoneOn(false);
+                audiomanager.setBluetoothScoOn(false);
+                audiomanager.setBluetoothA2dpOn(true);
+                int focus = audiomanager.requestAudioFocus(null, streamtype,
+                        AudioManager.AUDIOFOCUS_GAIN);
+                if (wasPlaying)
+                {
+                    super.pause();
+                    super.play();
+                    streamer.kick();
+                }
+                Y2Marker.write(rbservice,
+                        "BluetoothAudio:route refresh applied reason=" + reason
+                        + " focus=" + focus + " restarted=" + wasPlaying);
+            }
+
+            Y2Marker.write(rbservice, "BluetoothAudio:route after reason=" + reason
+                    + " profileState=" + a2dpProfileState
+                    + " a2dpOn=" + audiomanager.isBluetoothA2dpOn()
+                    + " wired=" + audiomanager.isWiredHeadsetOn()
+                    + " speaker=" + audiomanager.isSpeakerphoneOn()
+                    + " mode=" + audiomanager.getMode()
+                    + " playState=" + getPlayState());
+        }
+        catch (Throwable t)
+        {
+            Y2Marker.write(rbservice,
+                    "BluetoothAudio:route refresh failed reason=" + reason, t);
+        }
     }
 
     /**
@@ -242,6 +354,7 @@ public class RockboxPCM extends AudioTrack
     @Override
     public void play() throws IllegalStateException
     {
+        refreshBluetoothRouteInternal("play");
         super.play();
         /* when stopped or paused the streamer is in a wait() state. need
          * it to wake it up */
@@ -275,6 +388,17 @@ public class RockboxPCM extends AudioTrack
     @Override
     public void release()
     {
+        if (routeReceiver != null)
+        {
+            try
+            {
+                rbservice.unregisterReceiver(routeReceiver);
+            }
+            catch (Throwable ignored) { }
+            routeReceiver = null;
+        }
+        if (currentInstance == this)
+            currentInstance = null;
         super.release();
         /* stop streamer if this AudioTrack is destroyed by whomever */
         streamer.quitAndJoin();

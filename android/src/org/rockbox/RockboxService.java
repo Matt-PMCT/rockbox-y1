@@ -267,7 +267,7 @@ public class RockboxService extends Service
                     System.loadLibrary("rockbox");
                     Y2Marker.write(RockboxService.this,
                             "RockboxService:System.loadLibrary rockbox success"
-                            + " build=92 versionCode=92");
+                            + " build=93 versionCode=93");
                     putResult(RESULT_LIB_LOADED, bdata);
                     Y2Marker.write(RockboxService.this,
                             "RockboxService:RESULT_LIB_LOADED sent");
@@ -998,6 +998,7 @@ public class RockboxService extends Service
 
     public boolean setSystemTime(final String dateString) {
         RockboxService service = this;
+        Y2Marker.write(service, "RockboxTime:java-entry value=" + dateString);
         try {
             if (dateString == null || !dateString.matches("\\d{8}\\.\\d{6}")) {
                 Y2Marker.write(service,
@@ -1066,9 +1067,14 @@ public class RockboxService extends Service
         return false;
     }
 
+    public void reportTimeBridge(String stage, String value) {
+        Y2Marker.write(this, "RockboxTime:bridge stage=" + stage
+                + " value=" + value);
+    }
+
     public void reportNativeCoreReady() {
         Y2Marker.write(this,
-                "NativeCore:ready build=92 versionCode=92");
+                "NativeCore:ready build=93 versionCode=93");
     }
 
     private void copyViewersFolder(String sourceDir, String destDir) {
