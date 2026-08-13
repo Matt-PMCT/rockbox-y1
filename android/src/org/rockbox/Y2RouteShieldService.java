@@ -150,7 +150,8 @@ public class Y2RouteShieldService extends Service {
             mode = MODE_BOOT;
             launchRequested = false;
             frameTimeoutLogged = false;
-            showShield("boot");
+            Y2Marker.write(this,
+                    "Y2RouteShieldService:native bootanimation owns cold-boot surface");
             scheduleNow();
             return START_STICKY;
         }
@@ -159,7 +160,8 @@ public class Y2RouteShieldService extends Service {
             mode = MODE_SETTINGS;
             launchRequested = false;
             frameTimeoutLogged = false;
-            showShield("settings");
+            Y2Marker.write(this,
+                    "Y2RouteShieldService:native bootanimation owns settings surface");
             scheduleNow();
             return START_STICKY;
         }
@@ -169,7 +171,8 @@ public class Y2RouteShieldService extends Service {
             launchRequested = false;
             frameTimeoutLogged = false;
             stockForegroundSinceMs = 0L;
-            showShield("stock");
+            Y2Marker.write(this,
+                    "Y2RouteShieldService:native bootanimation owns stock surface");
             scheduleNow();
             return START_STICKY;
         }
@@ -413,9 +416,7 @@ public class Y2RouteShieldService extends Service {
         }
 
         if (!launchRequested) {
-            if (mode == MODE_BOOT
-                    && (!"1".equals(readProperty("sys.boot_completed"))
-                            || !storageReadyAndQuiet())) {
+            if (mode == MODE_BOOT && !storageReadyAndQuiet()) {
                 handler.postDelayed(coordinator, POLL_MS);
                 return;
             }
@@ -429,7 +430,7 @@ public class Y2RouteShieldService extends Service {
                 handler.postDelayed(coordinator, POLL_MS);
                 return;
             }
-            String reason = mode == MODE_BOOT ? "boot-complete"
+            String reason = mode == MODE_BOOT ? "boot-storage-ready"
                     : (mode == MODE_USB_RETURN ? "usb-storage-ready"
                             : "native-exit-storage-ready");
             launchRockbox(reason);
