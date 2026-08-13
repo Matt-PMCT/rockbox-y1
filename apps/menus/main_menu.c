@@ -583,6 +583,13 @@ static int bluetooth_settings_func(void)
     return 0;
 }
 
+static int fm_radio_settings_func(void)
+{
+    if (!android_fm_radio_launch())
+        splash(2 * HZ, "Could not open FM radio");
+    return 0;
+}
+
 static int android_shutdown_func(void)
 {
     android_shutdown_device();
@@ -597,6 +604,8 @@ MENUITEM_FUNCTION(system_menu_item, 0, ID2P(LANG_SYSTEM_SETTINGS),
                   system_menu_func, NULL, Icon_NOICON);
 MENUITEM_FUNCTION(bluetooth_settings_item_item, 0, ID2P(LANG_BLUETOOTH_SETTINGS),
                   bluetooth_settings_func, NULL, Icon_NOICON);
+MENUITEM_FUNCTION(fm_radio_settings_item, 0, ID2P(LANG_FM_RADIO_APP),
+                  fm_radio_settings_func, NULL, Icon_Radio_screen);
 MENUITEM_FUNCTION(android_shutdown_item, 0, ID2P(LANG_SHUTDOWN),
                   android_shutdown_func, NULL, Icon_NOICON);
 
@@ -654,6 +663,7 @@ MAKE_MENU(main_menu_, ID2P(LANG_SETTINGS), NULL,
         &android_brightness_slider_item,
         &wheel_vibrations,
         &bluetooth_settings_item_item,
+        &fm_radio_settings_item,
         &system_menu_item,
 #endif
         &sound_settings,

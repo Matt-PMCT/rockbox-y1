@@ -54,6 +54,10 @@
 #include "quickscreen.h"
 #include "shortcuts.h"
 
+#if (CONFIG_PLATFORM & PLATFORM_ANDROID)
+#include "../firmware/target/hosted/android/external-apps-android.h"
+#endif
+
 #include "icons.h"
 
 /* gui api */
@@ -418,6 +422,10 @@ int do_menu(const struct menu_item_ex *start_menu, int *start_selected,
     get_menu_callback(menu, &menu_callback);
 
     gui_synclist_draw(&lists);
+#if (CONFIG_PLATFORM & PLATFORM_ANDROID)
+    if (menu == &root_menu_)
+        android_rockbox_root_ready();
+#endif
     gui_synclist_speak_item(&lists);
 
     while (!done)

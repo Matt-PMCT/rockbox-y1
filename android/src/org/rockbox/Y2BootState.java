@@ -424,6 +424,14 @@ public final class Y2BootState {
                 < prefs(context).getLong(KEY_USB_STORAGE_GRACE_UNTIL_MS, 0L);
     }
 
+    public static void clearUsbStorageWindow(Context context, String reason) {
+        prefs(context).edit()
+                .putLong(KEY_USB_STORAGE_GRACE_UNTIL_MS, 0L)
+                .commit();
+        Y2Marker.write(context,
+                "BootState:clearUsbStorageWindow reason=" + reason);
+    }
+
     public static void noteStorageEvent(Context context, String action,
             boolean returnCandidate) {
         long now = SystemClock.elapsedRealtime();

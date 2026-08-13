@@ -261,6 +261,9 @@ public class Y2FirmwareHomeActivity extends Activity {
         }
 
         try {
+            Intent coordinator = new Intent(this, Y2RouteShieldService.class);
+            coordinator.setAction(Y2RouteShieldService.ACTION_BEGIN_STOCK);
+            startService(coordinator);
             Intent stock = new Intent();
             stock.setComponent(new ComponentName(STOCK_PACKAGE, STOCK_SPLASH));
             stock.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK

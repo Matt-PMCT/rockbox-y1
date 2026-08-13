@@ -17055,6 +17055,20 @@
   </voice>
 </phrase>
 <phrase>
+  id: LANG_VOLUME_LONGPRESS_SKIP
+  desc: Enable Y2 volume-button long-press track skipping
+  user: core
+  <source>
+    *: "Volume Long-Press Track Skip"
+  </source>
+  <dest>
+    *: "Volume Long-Press Track Skip"
+  </dest>
+  <voice>
+    *: "Volume long press track skip"
+  </voice>
+</phrase>
+<phrase>
   id: LANG_RESTART_ROCKBOX
   desc: Main menu item to restart Rockbox on Android
   user: core

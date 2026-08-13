@@ -289,7 +289,7 @@ typedef fb_data pix_t;
 #define ERROR_USER_ABORT    -4
 
 /* current version for cover cache */
-#define CACHE_VERSION 4
+#define CACHE_VERSION 5
 #define CONFIG_VERSION 1
 #define CONFIG_FILE "pictureflow.cfg"
 #define INDEX_HDR "PFID"
@@ -2218,13 +2218,38 @@ static unsigned int mfnv(char *str)
 static bool save_pfraw(char* filename, struct bitmap *bm)
 {
     struct pfraw_header bmph;
+    char temporary[MAX_PATH];
+    size_t pixel_bytes;
+    bool success = false;
+
+    if (!filename || !bm || !bm->data || bm->width <= 0 || bm->height <= 0
+            || bm->width > DISPLAY_WIDTH || bm->height > DISPLAY_HEIGHT)
+        return false;
+
     bmph.width = bm->width;
     bmph.height = bm->height;
-    int fh = rb->open(filename, O_WRONLY|O_CREAT|O_TRUNC, 0666);
-    if( fh < 0 ) return false;
-    rb->write( fh, &bmph, sizeof( struct pfraw_header ) );
-    rb->write( fh, bm->data , sizeof( pix_t ) * bm->width *  bm->height );
-    rb->close( fh );
+    pixel_bytes = sizeof(pix_t) * (size_t)bm->width * (size_t)bm->height;
+    if (rb->snprintf(temporary, sizeof(temporary), "%s.tmp", filename)
+            >= (int)sizeof(temporary))
+        return false;
+
+    rb->remove(temporary);
+    int fh = rb->open(temporary, O_WRONLY|O_CREAT|O_TRUNC, 0666);
+    if (fh < 0)
+        return false;
+    if (rb->write(fh, &bmph, sizeof(bmph)) == (ssize_t)sizeof(bmph)
+            && rb->write(fh, bm->data, pixel_bytes) == (ssize_t)pixel_bytes)
+        success = true;
+    if (rb->close(fh) < 0)
+        success = false;
+    if (!success) {
+        rb->remove(temporary);
+        return false;
+    }
+    if (rb->rename(temporary, filename) < 0) {
+        rb->remove(temporary);
+        return false;
+    }
     return true;
 }
 
@@ -2283,8 +2308,6 @@ static bool incremental_albumart_cache(bool verbose)
 
         goto aa_failure;
     }
-    rb->remove(aa_cache.pfraw_file);
-
     if (!save_pfraw(aa_cache.pfraw_file, &aa_cache.input_bmp))
     {
         if (verbose) { rb->splash(HZ, "Could not write bmp"); }
@@ -2360,8 +2383,11 @@ static int create_empty_slide(bool force)
 #endif
         aa_cache.input_bmp.data = (char*)aa_cache.buf;
 
-        scaled_read_bmp_file(EMPTY_SLIDE_BMP, &aa_cache.input_bmp,
+        int result = scaled_read_bmp_file(EMPTY_SLIDE_BMP, &aa_cache.input_bmp,
                              aa_cache.buf_sz, format, &format_transposed);
+        if (result <= 0 || aa_cache.input_bmp.width <= 0
+                || aa_cache.input_bmp.height <= 0)
+            return false;
 
         if (!save_pfraw(EMPTY_SLIDE, &aa_cache.input_bmp))
             return false;
@@ -2658,11 +2684,21 @@ static int read_pfraw(char* filename, int prio)
         /* pf_cfg.cache_version = CACHE_UPDATE; -- don't invalidate on missing pfraw */
         return empty_slide_hid;
     }
-    else
-        rb->read(fh, &bmph, sizeof(struct pfraw_header));
+    else if (rb->read(fh, &bmph, sizeof(bmph)) != (ssize_t)sizeof(bmph))
+        goto corrupt;
 
-    int size =  sizeof(struct dim) +
-                sizeof( pix_t ) * bmph.width * bmph.height;
+    if (bmph.width <= 0 || bmph.height <= 0
+            || bmph.width > DISPLAY_WIDTH || bmph.height > DISPLAY_HEIGHT)
+        goto corrupt;
+
+    size_t pixel_bytes = sizeof(pix_t) * (size_t)bmph.width
+            * (size_t)bmph.height;
+    off_t expected_size = (off_t)sizeof(bmph) + (off_t)pixel_bytes;
+    if (rb->lseek(fh, 0, SEEK_END) != expected_size
+            || rb->lseek(fh, sizeof(bmph), SEEK_SET) != (off_t)sizeof(bmph))
+        goto corrupt;
+
+    size_t size = sizeof(struct dim) + pixel_bytes;
 
     int hid;
     do {
@@ -2681,9 +2717,19 @@ static int read_pfraw(char* filename, int prio)
     bm->height = bmph.height;
     pix_t *data = (pix_t*)(sizeof(struct dim) + (char *)bm);
 
-    rb->read( fh, data , sizeof( pix_t ) * bm->width * bm->height );
+    if (rb->read(fh, data, pixel_bytes) != (ssize_t)pixel_bytes) {
+        rb->buflib_free(&buf_ctx, hid);
+        goto corrupt;
+    }
     rb->close( fh );
     return hid;
+
+corrupt:
+    rb->close(fh);
+    rb->remove(filename);
+    if (rb->strcmp(filename, EMPTY_SLIDE) == 0)
+        return -1;
+    return empty_slide_hid;
 }
 
 
@@ -2898,10 +2944,19 @@ static inline struct dim *surface(const int slide_index)
             j++;
         } while (i != pf_sldcache.used && j < SLIDE_CACHE_SIZE);
     }
-    if (is_initial_slide && slide_index == center_index)
-        return NULL;
-    else
-        return get_slide(empty_slide_hid);
+    return NULL;
+}
+
+/* Keep every currently visible cover resident before presenting the next
+ * carousel position. Disk-backed PFRAW reads are short and this prevents a
+ * normal cache eviction from being rendered as the missing-art slide. */
+static void preload_visible_slides(void)
+{
+    int attempts = pf_cfg.num_slides * 2 + 1;
+    buf_ctx_lock();
+    while (attempts-- > 0 && load_new_slide())
+        rb->yield();
+    buf_ctx_unlock();
 }
 
 /**
@@ -3165,6 +3220,7 @@ static inline void set_current_slide(const int slide_index)
     center_index = fbound(0, slide_index, number_of_slides - 1);
     if (old_center_index != center_index)
     {
+        preload_visible_slides();
         rb->queue_remove_from_head(&thread_q, EV_WAKEUP);
         rb->queue_post(&thread_q, EV_WAKEUP, 0);
     }
@@ -3436,6 +3492,7 @@ static void update_scroll_animation(void)
         index++;
     if (center_index != index) {
         center_index = index;
+        preload_visible_slides();
         rb->queue_post(&thread_q, EV_WAKEUP, 0);
         slide_frame = index << 16;
         center_slide.slide_index = center_index;

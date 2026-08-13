@@ -6,6 +6,8 @@ import java.io.InputStreamReader;
 /** Reads the fixed route published by the init file selected by LK. */
 public final class Y2FirmwareRouteProperty {
     private static final String PROPERTY = "y2.firmware.route";
+    private static final String BOOT_SAVE_READY_PROPERTY =
+            "y2.boot_save.ready";
 
     private Y2FirmwareRouteProperty() {
     }
@@ -16,6 +18,17 @@ public final class Y2FirmwareRouteProperty {
 
     public static boolean isAndroidBootCompleted() {
         return "1".equals(readProperty("sys.boot_completed"));
+    }
+
+    /**
+     * The root save helper publishes the current Linux boot ID only after its
+     * real provider health probe succeeds. Binding readiness to the boot ID
+     * prevents a stale value from another boot from enabling Save.
+     */
+    public static boolean isBootSaveBrokerReady() {
+        String bootId = Y2BootState.currentBootId();
+        return bootId.length() > 0
+                && bootId.equals(readProperty(BOOT_SAVE_READY_PROPERTY));
     }
 
     private static String readProperty(String property) {

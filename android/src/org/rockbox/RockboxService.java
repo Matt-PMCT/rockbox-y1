@@ -44,14 +44,18 @@ import android.app.AlarmManager;
 import android.app.AlertDialog;
 import android.app.Service;
 import android.content.DialogInterface;
+import android.content.ContentValues;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.database.Cursor;
 import android.os.Bundle;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.ResultReceiver;
+import android.os.SystemClock;
+import android.os.Vibrator;
 import android.view.KeyEvent;
 import android.util.Log;
 
@@ -62,7 +66,7 @@ import android.util.Log;
 public class RockboxService extends Service
 {
     private static final String Y2_CONFIG_VERSION = "27";
-    private static final String Y2_RESOURCE_VERSION = "24";
+    private static final String Y2_RESOURCE_VERSION = "25";
     private static final String Y2_RESOURCE_MARKER = "y2_resource_version.txt";
     private static final String[] Y2_REQUIRED_RESOURCE_FILES = {
         "themes/iClassic-MOD.cfg",
@@ -267,7 +271,7 @@ public class RockboxService extends Service
                     System.loadLibrary("rockbox");
                     Y2Marker.write(RockboxService.this,
                             "RockboxService:System.loadLibrary rockbox success"
-                            + " build=93 versionCode=93");
+                            + " build=99 versionCode=99");
                     putResult(RESULT_LIB_LOADED, bdata);
                     Y2Marker.write(RockboxService.this,
                             "RockboxService:RESULT_LIB_LOADED sent");
@@ -976,6 +980,43 @@ public class RockboxService extends Service
         }
     }
 
+    /** Launch the first FM activity actually present in the Y2 stock image. */
+    public boolean launchFMRadio()
+    {
+        if (externalAppsManager == null) {
+            externalAppsManager = new ExternalAppsManager(this);
+        }
+
+        Y2Marker.write(this, "FMRadio:request source=rockbox-root-menu");
+        try {
+            boolean launched = externalAppsManager.launchFMRadio();
+            Y2Marker.write(this, "FMRadio:result launched=" + launched);
+            return launched;
+        } catch (RuntimeException e) {
+            Y2Marker.write(this, "FMRadio:service exception", e);
+            Logger.d("Could not launch FM radio", e);
+            return false;
+        }
+    }
+
+    /** Called by native Rockbox after the root menu has been drawn. */
+    public void notifyRockboxRootReady()
+    {
+        try {
+            Vibrator vibrator = (Vibrator) getSystemService(VIBRATOR_SERVICE);
+            if (vibrator != null)
+                vibrator.vibrate(45L);
+            Intent ready = new Intent(this, Y2RouteShieldService.class);
+            ready.setAction(Y2RouteShieldService.ACTION_ROOT_READY);
+            startService(ready);
+            Y2Marker.write(this,
+                    "RockboxService:root menu ready haptic and shield signal");
+        } catch (Throwable t) {
+            Y2Marker.write(this,
+                    "RockboxService:root menu readiness signal failed", t);
+        }
+    }
+
     public void shutdownDevice() {
         final Activity activity = getActivity();
         activity.runOnUiThread(new Runnable() {
@@ -1031,8 +1072,9 @@ public class RockboxService extends Service
                             ? "granted" : "denied"));
 
             if (permission != PackageManager.PERMISSION_GRANTED) {
-                Log.e("RockboxTime", "SET_TIME permission denied");
-                return false;
+                Y2Marker.write(service,
+                        "RockboxTime:SET_TIME denied; using root clock broker");
+                return requestBrokeredSystemTime(dateString);
             }
 
             AlarmManager alarmManager = (AlarmManager)
@@ -1067,6 +1109,65 @@ public class RockboxService extends Service
         return false;
     }
 
+    private boolean requestBrokeredSystemTime(String dateString) {
+        String bootId = Y2BootState.currentBootId();
+        String requestId = Long.toString(System.currentTimeMillis());
+        Cursor cursor = null;
+        try {
+            getContentResolver().delete(
+                    Y2BootRouteProvider.CLOCK_RESPONSE_URI, null, null);
+            ContentValues request = new ContentValues();
+            request.put(Y2BootRouteProvider.PROTOCOL_VERSION,
+                    Y2BootRouteProvider.EXPECTED_PROTOCOL_VERSION);
+            request.put(Y2BootRouteProvider.BOOT_ID, bootId);
+            request.put(Y2BootRouteProvider.REQUEST_ID, requestId);
+            request.put(Y2BootRouteProvider.CLOCK_VALUE, dateString);
+            getContentResolver().insert(
+                    Y2BootRouteProvider.CLOCK_REQUEST_URI, request);
+            Y2Marker.write(this,
+                    "RockboxTime:clock request submitted request_id="
+                    + requestId + " boot_id=" + bootId);
+
+            long deadline = SystemClock.elapsedRealtime() + 6000L;
+            while (SystemClock.elapsedRealtime() < deadline) {
+                if (cursor != null) {
+                    cursor.close();
+                    cursor = null;
+                }
+                cursor = getContentResolver().query(
+                        Y2BootRouteProvider.CLOCK_RESPONSE_URI,
+                        null, null, null, null);
+                if (cursor != null && cursor.moveToFirst()) {
+                    String responseId = cursor.getString(cursor.getColumnIndex(
+                            Y2BootRouteProvider.REQUEST_ID));
+                    String status = cursor.getString(cursor.getColumnIndex(
+                            Y2BootRouteProvider.STATUS));
+                    if (requestId.equals(responseId)) {
+                        boolean success = "ok".equals(status);
+                        Y2Marker.write(this,
+                                "RockboxTime:clock broker response request_id="
+                                + requestId + " status=" + status);
+                        getContentResolver().delete(
+                                Y2BootRouteProvider.CLOCK_RESPONSE_URI,
+                                null, null);
+                        return success;
+                    }
+                }
+                SystemClock.sleep(100L);
+            }
+            Y2Marker.write(this,
+                    "RockboxTime:clock broker timeout request_id=" + requestId);
+        } catch (RuntimeException e) {
+            Y2Marker.write(this,
+                    "RockboxTime:clock broker exception request_id="
+                    + requestId, e);
+        } finally {
+            if (cursor != null)
+                cursor.close();
+        }
+        return false;
+    }
+
     public void reportTimeBridge(String stage, String value) {
         Y2Marker.write(this, "RockboxTime:bridge stage=" + stage
                 + " value=" + value);
@@ -1074,7 +1175,7 @@ public class RockboxService extends Service
 
     public void reportNativeCoreReady() {
         Y2Marker.write(this,
-                "NativeCore:ready build=93 versionCode=93");
+                "NativeCore:ready build=99 versionCode=99");
     }
 
     private void copyViewersFolder(String sourceDir, String destDir) {

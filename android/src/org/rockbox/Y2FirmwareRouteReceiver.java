@@ -73,7 +73,11 @@ public class Y2FirmwareRouteReceiver extends BroadcastReceiver {
 
         Y2BootState.blockRockboxLaunch(context, Y2BootState.BOOT_STOCK,
                 "firmware-route");
-        Y2Marker.write(context, "FirmwareRoute:stock route, no activity launched");
+        Intent coordinator = new Intent(context, Y2RouteShieldService.class);
+        coordinator.setAction(Y2RouteShieldService.ACTION_BEGIN_STOCK);
+        context.startService(coordinator);
+        Y2Marker.write(context,
+                "FirmwareRoute:stock route, animation handoff monitor started");
     }
 
     /**

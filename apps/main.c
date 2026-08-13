@@ -240,6 +240,10 @@ int main(void)
 int show_logo_boot( void ) INIT_ATTR;
 int show_logo_boot( void )
 {
+#if (CONFIG_PLATFORM & PLATFORM_ANDROID)
+    /* The Android route shield owns boot presentation until the real root UI. */
+    return 0;
+#else
     unsigned char version[32];
     int font_h, ver_w;
     snprintf(version, sizeof(version), "Ver. %s", rbversion);
@@ -278,6 +282,7 @@ int show_logo_boot( void )
     sleep(HZ); /* sim is too fast to see logo */
 #endif
     return 0;
+#endif /* PLATFORM_ANDROID */
 }
 
 #ifdef HAVE_DIRCACHE

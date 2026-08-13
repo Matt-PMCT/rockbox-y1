@@ -352,8 +352,12 @@ public class RockboxFramebuffer extends SurfaceView
                         + " boost_ms=" + boost_ms
                         + " total_ms=" + total_ms
                         + " hasVibrator=" + hasVibrator);
-                if (hasVibrator && total_ms > 0)
-                    vibrator.vibrate(total_ms);
+                if (hasVibrator) {
+                    if (total_ms > 0)
+                        vibrator.vibrate(total_ms);
+                    else
+                        vibrator.cancel();
+                }
             } else {
                 android.util.Log.e("RockboxFramebuffer", "Vibrator is null");
                 Y2Marker.write(context, "HapticFeedback:failed vibrator=null");

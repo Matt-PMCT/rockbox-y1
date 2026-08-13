@@ -30,6 +30,14 @@ int android_external_apps_launch(int index);
  */
 int android_bluetooth_settings_launch(void);
 
+/**
+ * Launch the Y2 stock FM activity through the component-probing Java helper.
+ */
+int android_fm_radio_launch(void);
+
+/** Tell the Android route owner that the visible root menu is drawn. */
+void android_rockbox_root_ready(void);
+
 #endif
 
 #endif

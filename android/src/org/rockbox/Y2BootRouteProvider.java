@@ -22,6 +22,10 @@ public final class Y2BootRouteProvider extends ContentProvider {
             Uri.parse("content://" + AUTHORITY + "/request");
     public static final Uri RESPONSE_URI =
             Uri.parse("content://" + AUTHORITY + "/response");
+    public static final Uri CLOCK_REQUEST_URI =
+            Uri.parse("content://" + AUTHORITY + "/clock_request");
+    public static final Uri CLOCK_RESPONSE_URI =
+            Uri.parse("content://" + AUTHORITY + "/clock_response");
 
     public static final String PROTOCOL_VERSION = "protocol_version";
     public static final String BOOT_ID = "boot_id";
@@ -29,11 +33,15 @@ public final class Y2BootRouteProvider extends ContentProvider {
     public static final String NORMAL_BOOT = "normal_boot";
     public static final String REBOOT = "reboot";
     public static final String STATUS = "status";
+    public static final String CLOCK_VALUE = "clock_value";
     public static final String EXPECTED_PROTOCOL_VERSION = "3";
 
     private static final int REQUEST = 1;
     private static final int RESPONSE = 2;
+    private static final int CLOCK_REQUEST = 3;
+    private static final int CLOCK_RESPONSE = 4;
     private static final String REQUEST_STORE = "y2_boot_route_ipc";
+    private static final String CLOCK_STORE = "y2_clock_ipc";
     private static final String KIND = "kind";
     private static final String KIND_REQUEST = "request";
     private static final String KIND_RESPONSE = "response";
@@ -44,13 +52,17 @@ public final class Y2BootRouteProvider extends ContentProvider {
     static {
         URI_MATCHER.addURI(AUTHORITY, "request", REQUEST);
         URI_MATCHER.addURI(AUTHORITY, "response", RESPONSE);
+        URI_MATCHER.addURI(AUTHORITY, "clock_request", CLOCK_REQUEST);
+        URI_MATCHER.addURI(AUTHORITY, "clock_response", CLOCK_RESPONSE);
     }
 
     private SharedPreferences requestStore;
+    private SharedPreferences clockStore;
 
     @Override
     public boolean onCreate() {
         requestStore = getContext().getSharedPreferences(REQUEST_STORE, 0);
+        clockStore = getContext().getSharedPreferences(CLOCK_STORE, 0);
         return true;
     }
 
@@ -114,6 +126,59 @@ public final class Y2BootRouteProvider extends ContentProvider {
             getContext().getContentResolver().notifyChange(RESPONSE_URI, null);
             return Uri.withAppendedPath(RESPONSE_URI, requestId);
         }
+        if (match == CLOCK_REQUEST) {
+            requireAppCaller();
+            String protocolVersion = stringValue(values, PROTOCOL_VERSION);
+            String bootId = stringValue(values, BOOT_ID);
+            String requestId = stringValue(values, REQUEST_ID);
+            String clockValue = stringValue(values, CLOCK_VALUE);
+            if (!EXPECTED_PROTOCOL_VERSION.equals(protocolVersion)
+                    || !isCurrentBootId(bootId)
+                    || !isRequestId(requestId)
+                    || !isClockValue(clockValue)) {
+                throw new IllegalArgumentException("invalid clock request");
+            }
+            boolean committed = clockStore.edit().clear()
+                    .putString(KIND, KIND_REQUEST)
+                    .putString(PROTOCOL_VERSION, protocolVersion)
+                    .putString(BOOT_ID, bootId)
+                    .putString(REQUEST_ID, requestId)
+                    .putString(CLOCK_VALUE, clockValue)
+                    .commit();
+            if (!committed)
+                throw new IllegalStateException("clock request commit failed");
+            getContext().getContentResolver().notifyChange(
+                    CLOCK_REQUEST_URI, null);
+            return Uri.withAppendedPath(CLOCK_REQUEST_URI, requestId);
+        }
+        if (match == CLOCK_RESPONSE) {
+            requireBrokerCaller();
+            String protocolVersion = stringValue(values, PROTOCOL_VERSION);
+            String bootId = stringValue(values, BOOT_ID);
+            String requestId = stringValue(values, REQUEST_ID);
+            String status = stringValue(values, STATUS);
+            if (!EXPECTED_PROTOCOL_VERSION.equals(protocolVersion)
+                    || !isCurrentBootId(bootId)
+                    || !KIND_REQUEST.equals(clockStore.getString(KIND, null))
+                    || !isRequestId(requestId)
+                    || !requestId.equals(clockStore.getString(REQUEST_ID, null))
+                    || !isStatus(status)) {
+                throw new IllegalArgumentException(
+                        "clock response does not match active request");
+            }
+            boolean committed = clockStore.edit().clear()
+                    .putString(KIND, KIND_RESPONSE)
+                    .putString(PROTOCOL_VERSION, protocolVersion)
+                    .putString(BOOT_ID, bootId)
+                    .putString(REQUEST_ID, requestId)
+                    .putString(STATUS, status)
+                    .commit();
+            if (!committed)
+                throw new IllegalStateException("clock response commit failed");
+            getContext().getContentResolver().notifyChange(
+                    CLOCK_RESPONSE_URI, null);
+            return Uri.withAppendedPath(CLOCK_RESPONSE_URI, requestId);
+        }
         throw new IllegalArgumentException("unsupported URI " + uri);
     }
 
@@ -158,6 +223,42 @@ public final class Y2BootRouteProvider extends ContentProvider {
                     getContext().getContentResolver(), RESPONSE_URI);
             return cursor;
         }
+        if (match == CLOCK_REQUEST) {
+            requireBrokerCaller();
+            String[] columns = {
+                PROTOCOL_VERSION, BOOT_ID, REQUEST_ID, CLOCK_VALUE
+            };
+            MatrixCursor cursor = new MatrixCursor(columns);
+            if (KIND_REQUEST.equals(clockStore.getString(KIND, null))) {
+                cursor.addRow(new Object[] {
+                    clockStore.getString(PROTOCOL_VERSION, null),
+                    clockStore.getString(BOOT_ID, null),
+                    clockStore.getString(REQUEST_ID, null),
+                    clockStore.getString(CLOCK_VALUE, null)
+                });
+            }
+            cursor.setNotificationUri(
+                    getContext().getContentResolver(), CLOCK_REQUEST_URI);
+            return cursor;
+        }
+        if (match == CLOCK_RESPONSE) {
+            requireAppCaller();
+            String[] columns = {
+                PROTOCOL_VERSION, BOOT_ID, REQUEST_ID, STATUS
+            };
+            MatrixCursor cursor = new MatrixCursor(columns);
+            if (KIND_RESPONSE.equals(clockStore.getString(KIND, null))) {
+                cursor.addRow(new Object[] {
+                    clockStore.getString(PROTOCOL_VERSION, null),
+                    clockStore.getString(BOOT_ID, null),
+                    clockStore.getString(REQUEST_ID, null),
+                    clockStore.getString(STATUS, null)
+                });
+            }
+            cursor.setNotificationUri(
+                    getContext().getContentResolver(), CLOCK_RESPONSE_URI);
+            return cursor;
+        }
         throw new IllegalArgumentException("unsupported URI " + uri);
     }
 
@@ -165,18 +266,31 @@ public final class Y2BootRouteProvider extends ContentProvider {
     public synchronized int delete(Uri uri, String selection,
             String[] selectionArgs) {
         int match = URI_MATCHER.match(uri);
+        SharedPreferences store;
         if (match == REQUEST) {
             requireAppOrBrokerCaller();
             if (!KIND_REQUEST.equals(requestStore.getString(KIND, null)))
                 return 0;
+            store = requestStore;
         } else if (match == RESPONSE) {
             requireAppCaller();
             if (!KIND_RESPONSE.equals(requestStore.getString(KIND, null)))
                 return 0;
+            store = requestStore;
+        } else if (match == CLOCK_REQUEST) {
+            requireAppOrBrokerCaller();
+            if (!KIND_REQUEST.equals(clockStore.getString(KIND, null)))
+                return 0;
+            store = clockStore;
+        } else if (match == CLOCK_RESPONSE) {
+            requireAppCaller();
+            if (!KIND_RESPONSE.equals(clockStore.getString(KIND, null)))
+                return 0;
+            store = clockStore;
         } else {
             throw new IllegalArgumentException("unsupported URI " + uri);
         }
-        if (!requestStore.edit().clear().commit())
+        if (!store.edit().clear().commit())
             throw new IllegalStateException("mailbox clear failed");
         getContext().getContentResolver().notifyChange(uri, null);
         return 1;
@@ -195,6 +309,10 @@ public final class Y2BootRouteProvider extends ContentProvider {
             return "vnd.android.cursor.item/vnd.rockbox.y2.normal-boot-request";
         if (match == RESPONSE)
             return "vnd.android.cursor.item/vnd.rockbox.y2.normal-boot-response";
+        if (match == CLOCK_REQUEST)
+            return "vnd.android.cursor.item/vnd.rockbox.y2.clock-request";
+        if (match == CLOCK_RESPONSE)
+            return "vnd.android.cursor.item/vnd.rockbox.y2.clock-response";
         throw new IllegalArgumentException("unsupported URI " + uri);
     }
 
@@ -259,6 +377,16 @@ public final class Y2BootRouteProvider extends ContentProvider {
         for (int i = 0; i < value.length(); i++) {
             char c = value.charAt(i);
             if (!(Character.isLetterOrDigit(c) || c == '-'))
+                return false;
+        }
+        return true;
+    }
+
+    private static boolean isClockValue(String value) {
+        if (value == null || value.length() != 15 || value.charAt(8) != '.')
+            return false;
+        for (int i = 0; i < value.length(); i++) {
+            if (i != 8 && !Character.isDigit(value.charAt(i)))
                 return false;
         }
         return true;

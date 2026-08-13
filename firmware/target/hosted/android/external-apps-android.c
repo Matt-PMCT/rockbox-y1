@@ -19,6 +19,8 @@ static jmethodID android_get_external_app_name_method = NULL;
 static jmethodID android_get_external_app_package_name_method = NULL;
 static jmethodID android_launch_external_app_method = NULL;
 static jmethodID android_launch_bluetooth_settings_method = NULL;
+static jmethodID android_launch_fm_radio_method = NULL;
+static jmethodID android_rockbox_root_ready_method = NULL;
 
 /* Get the number of installed applications */
 int android_external_apps_get_count(void)
@@ -189,6 +191,58 @@ int android_bluetooth_settings_launch(void)
     }
 
     return result == JNI_TRUE;
+}
+
+int android_fm_radio_launch(void)
+{
+    if (env_ptr == NULL || RockboxService_instance == NULL) {
+        return 0;
+    }
+
+    if (android_launch_fm_radio_method == NULL) {
+        android_launch_fm_radio_method =
+            (*env_ptr)->GetMethodID(env_ptr, RockboxService_class,
+                                    "launchFMRadio", "()Z");
+        if (android_launch_fm_radio_method == NULL) {
+            if ((*env_ptr)->ExceptionCheck(env_ptr))
+                (*env_ptr)->ExceptionClear(env_ptr);
+            return 0;
+        }
+    }
+
+    jboolean result =
+        (*env_ptr)->CallBooleanMethod(env_ptr, RockboxService_instance,
+                                      android_launch_fm_radio_method);
+
+    if ((*env_ptr)->ExceptionCheck(env_ptr)) {
+        (*env_ptr)->ExceptionClear(env_ptr);
+        return 0;
+    }
+
+    return result == JNI_TRUE;
+}
+
+void android_rockbox_root_ready(void)
+{
+    if (env_ptr == NULL || RockboxService_instance == NULL) {
+        return;
+    }
+
+    if (android_rockbox_root_ready_method == NULL) {
+        android_rockbox_root_ready_method =
+            (*env_ptr)->GetMethodID(env_ptr, RockboxService_class,
+                                    "notifyRockboxRootReady", "()V");
+        if (android_rockbox_root_ready_method == NULL) {
+            if ((*env_ptr)->ExceptionCheck(env_ptr))
+                (*env_ptr)->ExceptionClear(env_ptr);
+            return;
+        }
+    }
+
+    (*env_ptr)->CallVoidMethod(env_ptr, RockboxService_instance,
+                               android_rockbox_root_ready_method);
+    if ((*env_ptr)->ExceptionCheck(env_ptr))
+        (*env_ptr)->ExceptionClear(env_ptr);
 }
 
 #endif

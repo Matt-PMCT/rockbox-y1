@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.DialogInterface;
 import android.os.Bundle;
+import android.os.Handler;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
@@ -22,8 +23,33 @@ public class Y2BootSettingsActivity extends Activity {
     private RadioGroup normalBootChoices;
     private String initialNormalBoot;
     private Button saveButton;
+    private Handler readinessHandler;
     private boolean routeShieldReadySent;
+    private boolean saveBrokerReady;
     private boolean saveInProgress;
+
+    private final Runnable readinessCheck = new Runnable() {
+        public void run() {
+            if (saveButton == null || isFinishing())
+                return;
+            if (Y2FirmwareRouteProperty.isBootSaveBrokerReady()) {
+                saveBrokerReady = true;
+                if (!saveInProgress) {
+                    saveButton.setText("Save & Restart");
+                    saveButton.setEnabled(true);
+                }
+                Y2Marker.write(Y2BootSettingsActivity.this,
+                        "BootSettings:save broker ready bootId="
+                        + Y2BootState.currentBootId());
+                return;
+            }
+            if (!saveInProgress) {
+                saveButton.setText("Finishing startup...");
+                saveButton.setEnabled(false);
+            }
+            readinessHandler.postDelayed(this, 500L);
+        }
+    };
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -39,7 +65,9 @@ public class Y2BootSettingsActivity extends Activity {
         Y2BootState.setBootSettingsActive(this, true);
         Y2Marker.write(this, "BootSettings:onCreate " + Y2BootState.describe(this));
 
+        readinessHandler = new Handler();
         setContentView(createContentView());
+        readinessHandler.post(readinessCheck);
     }
 
     @Override
@@ -102,7 +130,8 @@ public class Y2BootSettingsActivity extends Activity {
                 ? STOCK_CHOICE_ID : ROCKBOX_CHOICE_ID);
 
         saveButton = new Button(this);
-        saveButton.setText("Save & Restart");
+        saveButton.setText("Finishing startup...");
+        saveButton.setEnabled(false);
         saveButton.setPadding(0, 12, 0, 0);
         saveButton.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
@@ -116,6 +145,11 @@ public class Y2BootSettingsActivity extends Activity {
     private void saveAndExit() {
         if (saveInProgress)
             return;
+        if (!saveBrokerReady) {
+            Toast.makeText(this, "Finishing startup. Please wait.",
+                    Toast.LENGTH_SHORT).show();
+            return;
+        }
         final String normalBoot = selectedNormalBoot();
         final String volumeUp = oppositePlayer(normalBoot);
         final String volumeDown = Y2BootState.BOOT_SETTINGS;
@@ -219,6 +253,8 @@ public class Y2BootSettingsActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (readinessHandler != null)
+            readinessHandler.removeCallbacks(readinessCheck);
         Y2BootState.setBootSettingsActive(this, false);
         Y2Marker.write(this, "BootSettings:finish " + Y2BootState.describe(this));
         super.onDestroy();

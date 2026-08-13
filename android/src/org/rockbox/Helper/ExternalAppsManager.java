@@ -8,6 +8,8 @@ import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.provider.Settings;
 import android.graphics.drawable.Drawable;
+import android.os.Handler;
+import android.os.Looper;
 import org.rockbox.Y2Marker;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -209,9 +211,9 @@ public class ExternalAppsManager {
                 "BluetoothSettings:resolved route=" + route
                 + " activity=" + resolvedComponent);
         try {
-            context.startActivity(intent);
+            launchAfterInputRelease(intent, "BluetoothSettings:" + route);
             Y2Marker.write(context,
-                    "BluetoothSettings:started route=" + route
+                    "BluetoothSettings:scheduled route=" + route
                     + " activity=" + resolvedComponent);
             return true;
         } catch (RuntimeException e) {
@@ -222,8 +224,9 @@ public class ExternalAppsManager {
         }
     }
 
-    private boolean launchFMRadio() {
+    public boolean launchFMRadio() {
         String[][] components = new String[][] {
+                {"com.innioasis.y2", "com.innioasis.y1.fm.FMMainActivity"},
                 {"com.innioasis.y1", "com.innioasis.y1.fm.FMMainActivity"},
                 {"com.mediatek.FMRadio", "com.mediatek.FMRadio.FMRadioActivity"},
                 {"com.mediatek.FMRadio", "com.mediatek.FMRadioActivity"},
@@ -235,25 +238,15 @@ public class ExternalAppsManager {
             intent.setComponent(new ComponentName(components[i][0], components[i][1]));
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             if (canResolve(intent)) {
-                context.startActivity(intent);
-                Y2Marker.write(context, "ExternalAppsManager:launched FM component="
+                launchAfterInputRelease(intent, "FMRadio:component");
+                Y2Marker.write(context, "ExternalAppsManager:scheduled FM component="
                         + components[i][0] + "/" + components[i][1]);
                 return true;
             }
         }
 
-        if (launchFirstPackage(new String[] {
-                "com.innioasis.y1",
-                "com.mediatek.FMRadio",
-                "com.mediatek.fmradio",
-                "com.android.fmradio",
-                "com.android.FMRadio"
-        }, "FM Radio")) {
-            return true;
-        }
-
         Y2Marker.write(context,
-                "ExternalAppsManager:FM unresolved; stock firmware has /dev/fm and com.innioasis.y1.fm classes");
+                "ExternalAppsManager:FM unresolved; refusing broad package fallback");
         return false;
     }
 
@@ -282,6 +275,22 @@ public class ExternalAppsManager {
 
     private boolean canResolve(Intent intent) {
         return packageManager.resolveActivity(intent, 0) != null;
+    }
+
+    private void launchAfterInputRelease(final Intent intent,
+            final String marker) {
+        new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    context.startActivity(intent);
+                    Y2Marker.write(context, marker + " started after input release");
+                } catch (RuntimeException e) {
+                    Y2Marker.write(context,
+                            marker + " delayed start exception", e);
+                }
+            }
+        }, 250L);
     }
 
 }

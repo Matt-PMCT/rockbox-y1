@@ -44,6 +44,8 @@ JNIEXPORT void JNICALL Java_org_rockbox_RockboxFramebuffer_triggerVibrationNativ
 static int last_y, last_x;
 static int last_btns;
 static int held_buttons = 0;
+static unsigned volume_longpress_pending;
+static bool volume_longpress_triggered;
 
 static enum {
     STATE_UNKNOWN,
@@ -82,10 +84,41 @@ Java_org_rockbox_RockboxFramebuffer_buttonHandler(JNIEnv*env, jclass class,
 
     unsigned button = 0;
 
+    /* Optional Y2 volume-button gesture.  Delay an enabled short press until
+     * release so an Android repeat can become exactly one media skip without
+     * first walking the volume through several steps. */
+    if ((keycode == KEYCODE_VOLUME_UP || keycode == KEYCODE_VOLUME_DOWN)
+            && global_settings.volume_longpress_skip)
+    {
+        unsigned volume_button = key_to_button(keycode);
+        if (state)
+        {
+            if (volume_longpress_pending == BUTTON_NONE)
+            {
+                volume_longpress_pending = volume_button;
+                volume_longpress_triggered = false;
+            }
+            return true;
+        }
+
+        if (volume_longpress_pending == volume_button)
+        {
+            wait_rockbox_ready();
+            reset_poweroff_timer();
+            if (!volume_longpress_triggered)
+            {
+                button_queue_post(volume_button, 0);
+                button_queue_post(volume_button | BUTTON_REL, 0);
+            }
+            volume_longpress_pending = BUTTON_NONE;
+            volume_longpress_triggered = false;
+        }
+        return true;
+    }
+
     /* Trigger one deterministic vibration on key-down. The setting stores
      * an index into RockboxFramebuffer's bounded duration table. */
-    if (state && (keycode == KEYCODE_DPAD_UP || keycode == KEYCODE_DPAD_DOWN)
-            && global_settings.wheel_vibration_intensity > 0)
+    if (state && (keycode == KEYCODE_DPAD_UP || keycode == KEYCODE_DPAD_DOWN))
     {
         Java_org_rockbox_RockboxFramebuffer_triggerVibrationNative(
             env, class, global_settings.wheel_vibration_intensity, 0);
@@ -199,6 +232,23 @@ Java_org_rockbox_RockboxFramebuffer_buttonHandlerRepeat(JNIEnv*env, jclass class
 
     unsigned button = 0;
 
+    if ((keycode == KEYCODE_VOLUME_UP || keycode == KEYCODE_VOLUME_DOWN)
+            && global_settings.volume_longpress_skip)
+    {
+        unsigned volume_button = key_to_button(keycode);
+        if (volume_longpress_pending == volume_button
+                && !volume_longpress_triggered)
+        {
+            button = keycode == KEYCODE_VOLUME_UP
+                    ? BUTTON_MEDIA_NEXT : BUTTON_MEDIA_PREV;
+            wait_rockbox_ready();
+            reset_poweroff_timer();
+            button_queue_post(button, 0);
+            volume_longpress_triggered = true;
+        }
+        return true;
+    }
+
     /* Convert multimedia keys to custom buttons for repeat events */
     if (keycode == KEYCODE_MEDIA_NEXT)
     {
@@ -299,4 +349,3 @@ bool headphones_inserted(void)
     /* 0 is disconnected, 1 and 2 are connected */
     return (hp_state == 0) ? false : true;
 }
-

@@ -2346,6 +2346,8 @@ const struct settings_list settings[] = {
                    "wheel vibration intensity", "0,25,40,55,70,90,115,140,170,195,220",
                    android_haptic_setting_apply, 11,
                    "0ms", "25ms", "40ms", "55ms", "70ms", "90ms", "115ms", "140ms", "170ms", "195ms", "220ms"),
+    OFFON_SETTING(0, volume_longpress_skip, LANG_VOLUME_LONGPRESS_SKIP,
+                  false, "volume longpress skip", NULL),
 #endif
 };
 

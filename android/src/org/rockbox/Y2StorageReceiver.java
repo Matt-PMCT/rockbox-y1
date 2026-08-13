@@ -13,8 +13,6 @@ public class Y2StorageReceiver extends BroadcastReceiver {
         String action = intent == null ? "null" : intent.getAction();
         String physicalRoute = Y2FirmwareRouteProperty.read();
         String route = Y2BootState.getCurrentFirmwareRoute(context);
-        if (!Y2BootState.BOOT_ROCKBOX.equals(route))
-            return;
 
         Y2Marker.write(context, "Y2StorageReceiver:onReceive action=" + action
                 + " state=" + Environment.getExternalStorageState()
@@ -23,7 +21,25 @@ public class Y2StorageReceiver extends BroadcastReceiver {
                 + " " + Y2BootState.describe(context));
 
         if ("android.intent.action.UMS_CONNECTED".equals(action)) {
+            if (!Y2BootState.BOOT_STOCK.equals(route)
+                    && !Y2BootState.BOOT_ROCKBOX.equals(route)) {
+                Y2Marker.write(context,
+                        "Y2StorageReceiver:ignore UMS connection route=" + route);
+                return;
+            }
             boolean directLaunch = launchUsbStorageUi(context);
+            if (Y2BootState.BOOT_STOCK.equals(route)) {
+                /*
+                 * Stock owns its normal USB lifecycle, but this Y2 build does
+                 * not reliably open UsbStorageActivity on the first physical
+                 * connection.  Request only the vendor SystemUI activity here;
+                 * never arm Rockbox return state or its foreground shield.
+                 */
+                Y2Marker.write(context,
+                        "Y2StorageReceiver:Stock USB activity requested"
+                        + " directLaunch=" + directLaunch);
+                return;
+            }
             Y2BootState.noteUsbStorageWindow(context, action);
             Y2BootState.noteStorageEvent(context, action, false);
             Intent coordinator = new Intent(context, Y2RouteShieldService.class);
@@ -32,6 +48,13 @@ public class Y2StorageReceiver extends BroadcastReceiver {
             Y2Marker.write(context, "Y2StorageReceiver:USB connection armed"
                     + " directLaunch=" + directLaunch
                     + " rootBroker=authoritative");
+            return;
+        }
+
+        if (!Y2BootState.BOOT_ROCKBOX.equals(route)) {
+            Y2Marker.write(context,
+                    "Y2StorageReceiver:leave non-Rockbox lifecycle to Android"
+                    + " route=" + route + " action=" + action);
             return;
         }
 
@@ -47,7 +70,8 @@ public class Y2StorageReceiver extends BroadcastReceiver {
              */
             if (!Y2BootState.isUsbReturnPending(context)) {
                 if ("android.intent.action.UMS_DISCONNECTED".equals(action)
-                        && Y2BootState.isUsbStorageWindowActive(context)) {
+                        && Y2BootState.isUsbStorageWindowActive(context)
+                        && Y2BootState.isRockboxUsbSessionReady(context)) {
                     Intent coordinator = new Intent(
                             context, Y2RouteShieldService.class);
                     coordinator.setAction(
@@ -57,6 +81,9 @@ public class Y2StorageReceiver extends BroadcastReceiver {
                             "Y2StorageReceiver:recover unexported USB disconnect");
                     return;
                 }
+                if ("android.intent.action.UMS_DISCONNECTED".equals(action))
+                    Y2BootState.clearUsbStorageWindow(
+                            context, "unarmed-disconnect-complete");
                 Y2Marker.write(context,
                         "Y2StorageReceiver:ignore unarmed USB return action="
                         + action);
