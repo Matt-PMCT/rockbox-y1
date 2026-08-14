@@ -73,6 +73,14 @@ public class Y2RouteShieldService extends Service {
     private static final long SYSTEM_ANIMATION_FIRST_FRAME_MS = 5967L;
     private static final long NATIVE_EXIT_WINDOW_MS = 60000L;
     private static final int MAX_NATIVE_EXIT_RECOVERIES = 3;
+    private static final int Y2_FULLSCREEN_UI_FLAGS =
+            View.SYSTEM_UI_FLAG_LOW_PROFILE
+            | View.SYSTEM_UI_FLAG_FULLSCREEN
+            | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+            | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+            | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+            | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+            | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
 
     private static final int MODE_IDLE = 0;
     private static final int MODE_BOOT = 1;
@@ -218,7 +226,9 @@ public class Y2RouteShieldService extends Service {
         }
 
         if (ACTION_STORAGE_CHANGED.equals(action)) {
-            if (!Y2BootState.isUsbReturnPending(this)) {
+            boolean ownedUsbReturn = mode == MODE_USB_RETURN
+                    && (launchRequested || shield != null);
+            if (!ownedUsbReturn && !Y2BootState.isUsbReturnPending(this)) {
                 Y2Marker.write(this,
                         "Y2RouteShieldService:ignore storage change without USB return");
                 hideShield("storage-change-without-return");
@@ -227,6 +237,12 @@ public class Y2RouteShieldService extends Service {
                 frameTimeoutLogged = false;
                 stopSelf();
                 return START_NOT_STICKY;
+            }
+            if (ownedUsbReturn) {
+                Y2Marker.write(this,
+                        "Y2RouteShieldService:retain owned USB return across"
+                        + " stale preference state"
+                        + " launchRequested=" + launchRequested);
             }
             mode = MODE_USB_RETURN;
             lastStorageChangeMs = SystemClock.elapsedRealtime();
@@ -574,6 +590,7 @@ public class Y2RouteShieldService extends Service {
                     PixelFormat.OPAQUE);
             params.gravity = Gravity.LEFT | Gravity.TOP;
             params.screenBrightness = 1.0f;
+            params.systemUiVisibility = Y2_FULLSCREEN_UI_FLAGS;
             params.setTitle("Y2 Rockbox route shield");
             windowManager.addView(shield, params);
             Y2Marker.write(this,
