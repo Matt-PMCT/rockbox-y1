@@ -58,6 +58,101 @@ public final class Y2SystemControl {
                 });
     }
 
+    /**
+     * Stop the hidden vendor application before exposing Rockbox after USB.
+     *
+     * Y1Application starts its always-on StateBarService whenever any vendor
+     * component wakes the package. During a mass-storage remount that service
+     * leaves the top-right status strip above Rockbox, and the same process can
+     * raise a delayed crash dialog when the cable is removed. Keep the route
+     * shield visible until the root-owned force-stop has completed. Do not
+     * disable the package: Stock, Bluetooth, and FM must remain launchable.
+     */
+    public static void clearHiddenStockAfterRockboxUsbReturn(
+            final Context context, final String reason,
+            final Runnable completion) {
+        final Context appContext = context.getApplicationContext();
+        new Thread(new Runnable() {
+            public void run() {
+                boolean stopped = requestRootUsbCleanup(appContext, reason);
+                Y2Marker.write(appContext,
+                        "SystemControl:hiddenStockUsbReturnCleanup"
+                        + " completed=" + stopped
+                        + " reason=" + reason);
+                if (stopped && completion != null)
+                    completion.run();
+            }
+        }, "y2-usb-stock-cleanup").start();
+    }
+
+    private static boolean requestRootUsbCleanup(Context context,
+            String reason) {
+        String requestId = Long.toString(SystemClock.elapsedRealtime());
+        String bootId = Y2BootState.currentBootId();
+        ContentValues request = new ContentValues();
+        request.put(Y2BootRouteProvider.PROTOCOL_VERSION,
+                Y2BootRouteProvider.EXPECTED_PROTOCOL_VERSION);
+        request.put(Y2BootRouteProvider.BOOT_ID, bootId);
+        request.put(Y2BootRouteProvider.REQUEST_ID, requestId);
+        try {
+            Uri inserted = context.getContentResolver().insert(
+                    Y2BootRouteProvider.USB_CLEANUP_REQUEST_URI, request);
+            if (inserted == null)
+                return false;
+            Y2Marker.write(context,
+                    "SystemControl:USB cleanup request submitted id="
+                    + requestId + " reason=" + reason);
+        } catch (Throwable t) {
+            Y2Marker.write(context,
+                    "SystemControl:USB cleanup request exception", t);
+            return false;
+        }
+
+        long deadline = SystemClock.elapsedRealtime() + 5000L;
+        while (SystemClock.elapsedRealtime() < deadline) {
+            Cursor cursor = null;
+            try {
+                cursor = context.getContentResolver().query(
+                        Y2BootRouteProvider.USB_CLEANUP_RESPONSE_URI,
+                        null, null, null, null);
+                if (cursor != null && cursor.moveToFirst()) {
+                    String responseProtocol = cursor.getString(
+                            cursor.getColumnIndexOrThrow(
+                                    Y2BootRouteProvider.PROTOCOL_VERSION));
+                    String responseBootId = cursor.getString(
+                            cursor.getColumnIndexOrThrow(
+                                    Y2BootRouteProvider.BOOT_ID));
+                    String responseId = cursor.getString(
+                            cursor.getColumnIndexOrThrow(
+                                    Y2BootRouteProvider.REQUEST_ID));
+                    String status = cursor.getString(
+                            cursor.getColumnIndexOrThrow(
+                                    Y2BootRouteProvider.STATUS));
+                    if (Y2BootRouteProvider.EXPECTED_PROTOCOL_VERSION.equals(
+                                responseProtocol)
+                            && bootId.equals(responseBootId)
+                            && requestId.equals(responseId)) {
+                        clearBootRouteIpc(context,
+                                Y2BootRouteProvider.USB_CLEANUP_RESPONSE_URI,
+                                "usb-cleanup-response");
+                        return "ok".equals(status);
+                    }
+                }
+            } catch (Throwable t) {
+                Y2Marker.write(context,
+                        "SystemControl:USB cleanup response exception", t);
+            } finally {
+                if (cursor != null)
+                    cursor.close();
+            }
+            SystemClock.sleep(100L);
+        }
+        clearBootRouteIpc(context,
+                Y2BootRouteProvider.USB_CLEANUP_REQUEST_URI,
+                "usb-cleanup-timeout");
+        return false;
+    }
+
     public static void requestReboot(Context context, String reason) {
         Y2Marker.write(context,
                 "SystemControl:reboot begin reason=" + reason);

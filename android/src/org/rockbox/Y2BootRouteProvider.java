@@ -33,6 +33,10 @@ public final class Y2BootRouteProvider extends ContentProvider {
             Uri.parse("content://" + AUTHORITY + "/rockbox_launch");
     public static final Uri ROCKBOX_USB_SESSION_URI =
             Uri.parse("content://" + AUTHORITY + "/rockbox_usb_session");
+    public static final Uri USB_CLEANUP_REQUEST_URI =
+            Uri.parse("content://" + AUTHORITY + "/usb_cleanup_request");
+    public static final Uri USB_CLEANUP_RESPONSE_URI =
+            Uri.parse("content://" + AUTHORITY + "/usb_cleanup_response");
 
     public static final String PROTOCOL_VERSION = "protocol_version";
     public static final String BOOT_ID = "boot_id";
@@ -56,6 +60,8 @@ public final class Y2BootRouteProvider extends ContentProvider {
     private static final int ROOT_READY_SIGNAL = 5;
     private static final int ROCKBOX_LAUNCH_AUTHORIZATION = 6;
     private static final int ROCKBOX_USB_SESSION_AUTHORITY = 7;
+    private static final int USB_CLEANUP_REQUEST = 8;
+    private static final int USB_CLEANUP_RESPONSE = 9;
     private static final String REQUEST_STORE = "y2_boot_route_ipc";
     private static final String CLOCK_STORE = "y2_clock_ipc";
     private static final String ROOT_READY_STORE = "y2_bootanim_ready_ipc";
@@ -63,6 +69,8 @@ public final class Y2BootRouteProvider extends ContentProvider {
             "y2_rockbox_launch_ipc";
     private static final String ROCKBOX_USB_SESSION_STORE =
             "y2_rockbox_usb_session_ipc";
+    private static final String USB_CLEANUP_STORE =
+            "y2_usb_cleanup_ipc";
     private static final String KIND = "kind";
     private static final String KIND_REQUEST = "request";
     private static final String KIND_RESPONSE = "response";
@@ -81,6 +89,10 @@ public final class Y2BootRouteProvider extends ContentProvider {
         URI_MATCHER.addURI(
                 AUTHORITY, "rockbox_usb_session",
                 ROCKBOX_USB_SESSION_AUTHORITY);
+        URI_MATCHER.addURI(
+                AUTHORITY, "usb_cleanup_request", USB_CLEANUP_REQUEST);
+        URI_MATCHER.addURI(
+                AUTHORITY, "usb_cleanup_response", USB_CLEANUP_RESPONSE);
     }
 
     private SharedPreferences requestStore;
@@ -88,6 +100,7 @@ public final class Y2BootRouteProvider extends ContentProvider {
     private SharedPreferences rootReadyStore;
     private SharedPreferences rockboxLaunchStore;
     private SharedPreferences rockboxUsbSessionStore;
+    private SharedPreferences usbCleanupStore;
 
     @Override
     public boolean onCreate() {
@@ -98,6 +111,8 @@ public final class Y2BootRouteProvider extends ContentProvider {
                 ROCKBOX_LAUNCH_STORE, 0);
         rockboxUsbSessionStore = getContext().getSharedPreferences(
                 ROCKBOX_USB_SESSION_STORE, 0);
+        usbCleanupStore = getContext().getSharedPreferences(
+                USB_CLEANUP_STORE, 0);
         return true;
     }
 
@@ -298,6 +313,63 @@ public final class Y2BootRouteProvider extends ContentProvider {
                     ROCKBOX_USB_SESSION_URI, null);
             return Uri.withAppendedPath(ROCKBOX_USB_SESSION_URI, bootId);
         }
+        if (match == USB_CLEANUP_REQUEST) {
+            requireAppCaller();
+            String protocolVersion = stringValue(values, PROTOCOL_VERSION);
+            String bootId = stringValue(values, BOOT_ID);
+            String requestId = stringValue(values, REQUEST_ID);
+            if (!EXPECTED_PROTOCOL_VERSION.equals(protocolVersion)
+                    || !isCurrentBootId(bootId)
+                    || !isRequestId(requestId)) {
+                throw new IllegalArgumentException(
+                        "invalid USB cleanup request");
+            }
+            boolean committed = usbCleanupStore.edit().clear()
+                    .putString(KIND, KIND_REQUEST)
+                    .putString(PROTOCOL_VERSION, protocolVersion)
+                    .putString(BOOT_ID, bootId)
+                    .putString(REQUEST_ID, requestId)
+                    .commit();
+            if (!committed)
+                throw new IllegalStateException(
+                        "USB cleanup request commit failed");
+            getContext().getContentResolver().notifyChange(
+                    USB_CLEANUP_REQUEST_URI, null);
+            return Uri.withAppendedPath(
+                    USB_CLEANUP_REQUEST_URI, requestId);
+        }
+        if (match == USB_CLEANUP_RESPONSE) {
+            requireBrokerCaller();
+            String protocolVersion = stringValue(values, PROTOCOL_VERSION);
+            String bootId = stringValue(values, BOOT_ID);
+            String requestId = stringValue(values, REQUEST_ID);
+            String status = stringValue(values, STATUS);
+            if (!EXPECTED_PROTOCOL_VERSION.equals(protocolVersion)
+                    || !isCurrentBootId(bootId)
+                    || !KIND_REQUEST.equals(
+                            usbCleanupStore.getString(KIND, null))
+                    || !isRequestId(requestId)
+                    || !requestId.equals(
+                            usbCleanupStore.getString(REQUEST_ID, null))
+                    || !isStatus(status)) {
+                throw new IllegalArgumentException(
+                        "USB cleanup response does not match active request");
+            }
+            boolean committed = usbCleanupStore.edit().clear()
+                    .putString(KIND, KIND_RESPONSE)
+                    .putString(PROTOCOL_VERSION, protocolVersion)
+                    .putString(BOOT_ID, bootId)
+                    .putString(REQUEST_ID, requestId)
+                    .putString(STATUS, status)
+                    .commit();
+            if (!committed)
+                throw new IllegalStateException(
+                        "USB cleanup response commit failed");
+            getContext().getContentResolver().notifyChange(
+                    USB_CLEANUP_RESPONSE_URI, null);
+            return Uri.withAppendedPath(
+                    USB_CLEANUP_RESPONSE_URI, requestId);
+        }
         throw new IllegalArgumentException("unsupported URI " + uri);
     }
 
@@ -441,6 +513,41 @@ public final class Y2BootRouteProvider extends ContentProvider {
                     ROCKBOX_USB_SESSION_URI);
             return cursor;
         }
+        if (match == USB_CLEANUP_REQUEST) {
+            requireBrokerCaller();
+            String[] columns = {
+                PROTOCOL_VERSION, BOOT_ID, REQUEST_ID
+            };
+            MatrixCursor cursor = new MatrixCursor(columns);
+            if (KIND_REQUEST.equals(usbCleanupStore.getString(KIND, null))) {
+                cursor.addRow(new Object[] {
+                    usbCleanupStore.getString(PROTOCOL_VERSION, null),
+                    usbCleanupStore.getString(BOOT_ID, null),
+                    usbCleanupStore.getString(REQUEST_ID, null)
+                });
+            }
+            cursor.setNotificationUri(getContext().getContentResolver(),
+                    USB_CLEANUP_REQUEST_URI);
+            return cursor;
+        }
+        if (match == USB_CLEANUP_RESPONSE) {
+            requireAppCaller();
+            String[] columns = {
+                PROTOCOL_VERSION, BOOT_ID, REQUEST_ID, STATUS
+            };
+            MatrixCursor cursor = new MatrixCursor(columns);
+            if (KIND_RESPONSE.equals(usbCleanupStore.getString(KIND, null))) {
+                cursor.addRow(new Object[] {
+                    usbCleanupStore.getString(PROTOCOL_VERSION, null),
+                    usbCleanupStore.getString(BOOT_ID, null),
+                    usbCleanupStore.getString(REQUEST_ID, null),
+                    usbCleanupStore.getString(STATUS, null)
+                });
+            }
+            cursor.setNotificationUri(getContext().getContentResolver(),
+                    USB_CLEANUP_RESPONSE_URI);
+            return cursor;
+        }
         throw new IllegalArgumentException("unsupported URI " + uri);
     }
 
@@ -484,6 +591,16 @@ public final class Y2BootRouteProvider extends ContentProvider {
             if (!"1".equals(rockboxUsbSessionStore.getString(READY, null)))
                 return 0;
             store = rockboxUsbSessionStore;
+        } else if (match == USB_CLEANUP_REQUEST) {
+            requireAppOrBrokerCaller();
+            if (!KIND_REQUEST.equals(usbCleanupStore.getString(KIND, null)))
+                return 0;
+            store = usbCleanupStore;
+        } else if (match == USB_CLEANUP_RESPONSE) {
+            requireAppCaller();
+            if (!KIND_RESPONSE.equals(usbCleanupStore.getString(KIND, null)))
+                return 0;
+            store = usbCleanupStore;
         } else {
             throw new IllegalArgumentException("unsupported URI " + uri);
         }
@@ -516,6 +633,10 @@ public final class Y2BootRouteProvider extends ContentProvider {
             return "vnd.android.cursor.item/vnd.rockbox.y2.rockbox-launch";
         if (match == ROCKBOX_USB_SESSION_AUTHORITY)
             return "vnd.android.cursor.item/vnd.rockbox.y2.rockbox-usb-session";
+        if (match == USB_CLEANUP_REQUEST)
+            return "vnd.android.cursor.item/vnd.rockbox.y2.usb-cleanup-request";
+        if (match == USB_CLEANUP_RESPONSE)
+            return "vnd.android.cursor.item/vnd.rockbox.y2.usb-cleanup-response";
         throw new IllegalArgumentException("unsupported URI " + uri);
     }
 
