@@ -28,6 +28,9 @@ import android.content.Intent;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.ResultReceiver;
+import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
+import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
 import android.widget.Toast;
@@ -37,6 +40,14 @@ import java.io.File;
 public class RockboxActivity extends Activity 
 {
     private static final long USB_RETURN_SETTLE_MS = 0L;
+    private static final int Y2_FULLSCREEN_UI_FLAGS =
+            View.SYSTEM_UI_FLAG_LOW_PROFILE
+            | View.SYSTEM_UI_FLAG_FULLSCREEN
+            | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+            | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+            | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+            | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+            | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
     private boolean framebufferAttached;
 
     /** Called when the activity is first created. */
@@ -62,10 +73,10 @@ public class RockboxActivity extends Activity
                 + Y2BootState.describe(this));
         super.onCreate(savedInstanceState);
         requestWindowFeature(Window.FEATURE_NO_TITLE);
-        getWindow().setFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN,
-                             WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        getWindow().setBackgroundDrawable(new ColorDrawable(Color.BLACK));
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
                 | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON);
+        applyFullscreenUi("onCreate");
         waitForStorageAndInit(0);
         Y2Marker.write(this, "RockboxActivity:onCreate end");
     }
@@ -231,6 +242,7 @@ public class RockboxActivity extends Activity
         Y2Marker.write(this, "RockboxActivity:onResume " + Y2BootState.describe(this));
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
                 | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON);
+        applyFullscreenUi("onResume");
         setVisible(true);
         setServiceActivity(true);
         new Handler().postDelayed(new Runnable() {
@@ -247,6 +259,26 @@ public class RockboxActivity extends Activity
                 }
             }, 100L);
         }
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus)
+    {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus)
+            applyFullscreenUi("window-focus");
+    }
+
+    private void applyFullscreenUi(String reason)
+    {
+        getWindow().setFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN,
+                WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        View decor = getWindow().getDecorView();
+        if (decor != null)
+            decor.setSystemUiVisibility(Y2_FULLSCREEN_UI_FLAGS);
+        Y2Marker.write(this,
+                "RockboxActivity:fullscreen surface owner reason=" + reason
+                + " flags=" + Y2_FULLSCREEN_UI_FLAGS);
     }
 
     private void signalExistingActivityReady() {
