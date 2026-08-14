@@ -13,7 +13,6 @@ import android.os.Environment;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
-import android.os.PowerManager;
 import android.os.SystemClock;
 import android.view.Gravity;
 import android.view.View;
@@ -67,7 +66,6 @@ public class Y2RouteShieldService extends Service {
     private static final long STORAGE_QUIET_MS = 300L;
     private static final long FRAME_READY_TIMEOUT_MS = 30000L;
     private static final long SHIELD_HIDE_DELAY_MS = 120L;
-    private static final long BOOT_NATIVE_RELEASE_GRACE_MS = 1200L;
     private static final long STOCK_READY_STABLE_MS = 200L;
     private static final long STOCK_FAIL_OPEN_MS = 10000L;
     private static final long BOOT_FRAME_MS = 50L;
@@ -88,7 +86,6 @@ public class Y2RouteShieldService extends Service {
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private WindowManager windowManager;
-    private PowerManager.WakeLock bootPresentationWakeLock;
     private View shield;
     private int mode = MODE_IDLE;
     private boolean launchRequested;
@@ -153,10 +150,8 @@ public class Y2RouteShieldService extends Service {
             mode = MODE_BOOT;
             launchRequested = false;
             frameTimeoutLogged = false;
-            acquireBootPresentationWakeLock("rockbox");
             Y2Marker.write(this,
-                    "Y2RouteShieldService:native bootanimation owns cold-boot surface"
-                    + " with normal-brightness wake lock");
+                    "Y2RouteShieldService:native bootanimation owns cold-boot surface");
             scheduleNow();
             return START_STICKY;
         }
@@ -165,10 +160,8 @@ public class Y2RouteShieldService extends Service {
             mode = MODE_SETTINGS;
             launchRequested = false;
             frameTimeoutLogged = false;
-            acquireBootPresentationWakeLock("settings");
             Y2Marker.write(this,
-                    "Y2RouteShieldService:native bootanimation owns settings surface"
-                    + " with normal-brightness wake lock");
+                    "Y2RouteShieldService:native bootanimation owns settings surface");
             scheduleNow();
             return START_STICKY;
         }
@@ -178,10 +171,8 @@ public class Y2RouteShieldService extends Service {
             launchRequested = false;
             frameTimeoutLogged = false;
             stockForegroundSinceMs = 0L;
-            acquireBootPresentationWakeLock("stock");
             Y2Marker.write(this,
-                    "Y2RouteShieldService:native bootanimation owns stock surface"
-                    + " with normal-brightness wake lock");
+                    "Y2RouteShieldService:native bootanimation owns stock surface");
             scheduleNow();
             return START_STICKY;
         }
@@ -322,7 +313,7 @@ public class Y2RouteShieldService extends Service {
                         frameTimeoutLogged = false;
                         stopSelf();
                     }
-                }, BOOT_NATIVE_RELEASE_GRACE_MS);
+                }, SHIELD_HIDE_DELAY_MS);
             } else {
                 Y2Marker.write(this,
                         "Y2RouteShieldService:ignore root readiness"
@@ -583,55 +574,8 @@ public class Y2RouteShieldService extends Service {
         }
     }
 
-    @SuppressWarnings("deprecation")
-    private void acquireBootPresentationWakeLock(String route) {
-        if (bootPresentationWakeLock != null
-                && bootPresentationWakeLock.isHeld())
-            return;
-        try {
-            PowerManager powerManager = (PowerManager)
-                    getSystemService(Context.POWER_SERVICE);
-            if (powerManager == null)
-                throw new IllegalStateException("PowerManager unavailable");
-            bootPresentationWakeLock = powerManager.newWakeLock(
-                    PowerManager.SCREEN_BRIGHT_WAKE_LOCK
-                            | PowerManager.ACQUIRE_CAUSES_WAKEUP,
-                    "Y2:boot-presentation");
-            bootPresentationWakeLock.setReferenceCounted(false);
-            bootPresentationWakeLock.acquire();
-            Y2Marker.write(this,
-                    "Y2RouteShieldService:boot presentation wake lock acquired"
-                    + " route=" + route
-                    + " brightnessOverride=none");
-        } catch (Throwable t) {
-            bootPresentationWakeLock = null;
-            Y2Marker.write(this,
-                    "Y2RouteShieldService:boot presentation wake lock failed"
-                    + " route=" + route, t);
-        }
-    }
-
-    private void releaseBootPresentationWakeLock(String reason) {
-        if (bootPresentationWakeLock == null)
-            return;
-        try {
-            if (bootPresentationWakeLock.isHeld())
-                bootPresentationWakeLock.release();
-            Y2Marker.write(this,
-                    "Y2RouteShieldService:boot presentation wake lock released"
-                    + " reason=" + reason);
-        } catch (Throwable t) {
-            Y2Marker.write(this,
-                    "Y2RouteShieldService:boot presentation wake lock release failed"
-                    + " reason=" + reason, t);
-        } finally {
-            bootPresentationWakeLock = null;
-        }
-    }
-
     private void hideShield(String reason) {
         pendingBootShieldReason = null;
-        releaseBootPresentationWakeLock(reason);
         if (shield == null)
             return;
         try {
@@ -782,7 +726,6 @@ public class Y2RouteShieldService extends Service {
         serviceDestroyed = true;
         handler.removeCallbacksAndMessages(null);
         hideShield("service-destroy");
-        releaseBootPresentationWakeLock("service-destroy-finally");
         for (Bitmap frame : bootFrames)
             frame.recycle();
         bootFrames.clear();
