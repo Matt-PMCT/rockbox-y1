@@ -552,22 +552,23 @@ public final class Y2BootState {
                     + " reason=" + reason);
             return;
         }
-        if (Y2RockboxLaunchAuthorization.isCurrentProcessAuthorized()) {
+        if (Y2RockboxUsbSessionAuthority.markReady(context, reason)) {
             Y2Marker.write(context,
                     "BootState:rockboxUsbSessionReady reason=" + reason
-                    + " owner=binder-launch-authorization");
+                    + " owner=binder-session-authority");
             return;
         }
         prefs(context).edit()
                 .putBoolean(KEY_ROCKBOX_USB_SESSION_READY, true)
                 .commit();
         Y2Marker.write(context, "BootState:rockboxUsbSessionReady reason=" + reason
-                + " owner=legacy-route-state");
+                + " owner=legacy-route-state-fallback");
     }
 
     public static boolean isRockboxUsbSessionReady(Context context) {
         SharedPreferences p = prefs(context);
         return Y2RockboxLaunchAuthorization.isCurrentProcessAuthorized()
+                || Y2RockboxUsbSessionAuthority.isReady(context)
                 || (isCurrentFirmwareRoute(context, BOOT_ROCKBOX)
                 && p.getBoolean(KEY_ROCKBOX_USB_SESSION_READY, false));
     }

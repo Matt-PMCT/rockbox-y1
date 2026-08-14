@@ -31,6 +31,8 @@ public final class Y2BootRouteProvider extends ContentProvider {
             Uri.parse("content://" + AUTHORITY + "/root_ready");
     public static final Uri ROCKBOX_LAUNCH_URI =
             Uri.parse("content://" + AUTHORITY + "/rockbox_launch");
+    public static final Uri ROCKBOX_USB_SESSION_URI =
+            Uri.parse("content://" + AUTHORITY + "/rockbox_usb_session");
 
     public static final String PROTOCOL_VERSION = "protocol_version";
     public static final String BOOT_ID = "boot_id";
@@ -43,6 +45,7 @@ public final class Y2BootRouteProvider extends ContentProvider {
     public static final String ROOT_READY = "root_ready";
     public static final String AUTHORIZED = "authorized";
     public static final String AUTHORIZED_ELAPSED_MS = "authorized_elapsed_ms";
+    public static final String READY = "ready";
     public static final String REASON = "reason";
     public static final String EXPECTED_PROTOCOL_VERSION = "3";
 
@@ -52,11 +55,14 @@ public final class Y2BootRouteProvider extends ContentProvider {
     private static final int CLOCK_RESPONSE = 4;
     private static final int ROOT_READY_SIGNAL = 5;
     private static final int ROCKBOX_LAUNCH_AUTHORIZATION = 6;
+    private static final int ROCKBOX_USB_SESSION_AUTHORITY = 7;
     private static final String REQUEST_STORE = "y2_boot_route_ipc";
     private static final String CLOCK_STORE = "y2_clock_ipc";
     private static final String ROOT_READY_STORE = "y2_bootanim_ready_ipc";
     private static final String ROCKBOX_LAUNCH_STORE =
             "y2_rockbox_launch_ipc";
+    private static final String ROCKBOX_USB_SESSION_STORE =
+            "y2_rockbox_usb_session_ipc";
     private static final String KIND = "kind";
     private static final String KIND_REQUEST = "request";
     private static final String KIND_RESPONSE = "response";
@@ -72,12 +78,16 @@ public final class Y2BootRouteProvider extends ContentProvider {
         URI_MATCHER.addURI(AUTHORITY, "root_ready", ROOT_READY_SIGNAL);
         URI_MATCHER.addURI(
                 AUTHORITY, "rockbox_launch", ROCKBOX_LAUNCH_AUTHORIZATION);
+        URI_MATCHER.addURI(
+                AUTHORITY, "rockbox_usb_session",
+                ROCKBOX_USB_SESSION_AUTHORITY);
     }
 
     private SharedPreferences requestStore;
     private SharedPreferences clockStore;
     private SharedPreferences rootReadyStore;
     private SharedPreferences rockboxLaunchStore;
+    private SharedPreferences rockboxUsbSessionStore;
 
     @Override
     public boolean onCreate() {
@@ -86,6 +96,8 @@ public final class Y2BootRouteProvider extends ContentProvider {
         rootReadyStore = getContext().getSharedPreferences(ROOT_READY_STORE, 0);
         rockboxLaunchStore = getContext().getSharedPreferences(
                 ROCKBOX_LAUNCH_STORE, 0);
+        rockboxUsbSessionStore = getContext().getSharedPreferences(
+                ROCKBOX_USB_SESSION_STORE, 0);
         return true;
     }
 
@@ -257,6 +269,35 @@ public final class Y2BootRouteProvider extends ContentProvider {
             return Uri.withAppendedPath(
                     ROCKBOX_LAUNCH_URI, Long.toString(authorizedAt));
         }
+        if (match == ROCKBOX_USB_SESSION_AUTHORITY) {
+            requireAppCaller();
+            String protocolVersion = stringValue(values, PROTOCOL_VERSION);
+            String bootId = stringValue(values, BOOT_ID);
+            String route = stringValue(values, ROUTE);
+            String ready = stringValue(values, READY);
+            String reason = stringValue(values, REASON);
+            if (!EXPECTED_PROTOCOL_VERSION.equals(protocolVersion)
+                    || !isCurrentBootId(bootId)
+                    || !Y2BootState.BOOT_ROCKBOX.equals(route)
+                    || !"1".equals(ready)
+                    || !isReason(reason)) {
+                throw new IllegalArgumentException(
+                        "invalid Rockbox USB session authority");
+            }
+            boolean committed = rockboxUsbSessionStore.edit().clear()
+                    .putString(PROTOCOL_VERSION, protocolVersion)
+                    .putString(BOOT_ID, bootId)
+                    .putString(ROUTE, route)
+                    .putString(READY, ready)
+                    .putString(REASON, reason)
+                    .commit();
+            if (!committed)
+                throw new IllegalStateException(
+                        "Rockbox USB session authority commit failed");
+            getContext().getContentResolver().notifyChange(
+                    ROCKBOX_USB_SESSION_URI, null);
+            return Uri.withAppendedPath(ROCKBOX_USB_SESSION_URI, bootId);
+        }
         throw new IllegalArgumentException("unsupported URI " + uri);
     }
 
@@ -379,6 +420,27 @@ public final class Y2BootRouteProvider extends ContentProvider {
                     getContext().getContentResolver(), ROCKBOX_LAUNCH_URI);
             return cursor;
         }
+        if (match == ROCKBOX_USB_SESSION_AUTHORITY) {
+            requireAppCaller();
+            String[] columns = {
+                PROTOCOL_VERSION, BOOT_ID, ROUTE, READY, REASON
+            };
+            MatrixCursor cursor = new MatrixCursor(columns);
+            String bootId = rockboxUsbSessionStore.getString(BOOT_ID, null);
+            if ("1".equals(rockboxUsbSessionStore.getString(READY, null))
+                    && isCurrentBootId(bootId)) {
+                cursor.addRow(new Object[] {
+                    rockboxUsbSessionStore.getString(PROTOCOL_VERSION, null),
+                    bootId,
+                    rockboxUsbSessionStore.getString(ROUTE, null),
+                    rockboxUsbSessionStore.getString(READY, null),
+                    rockboxUsbSessionStore.getString(REASON, null)
+                });
+            }
+            cursor.setNotificationUri(getContext().getContentResolver(),
+                    ROCKBOX_USB_SESSION_URI);
+            return cursor;
+        }
         throw new IllegalArgumentException("unsupported URI " + uri);
     }
 
@@ -417,6 +479,11 @@ public final class Y2BootRouteProvider extends ContentProvider {
             if (!"1".equals(rockboxLaunchStore.getString(AUTHORIZED, null)))
                 return 0;
             store = rockboxLaunchStore;
+        } else if (match == ROCKBOX_USB_SESSION_AUTHORITY) {
+            requireAppCaller();
+            if (!"1".equals(rockboxUsbSessionStore.getString(READY, null)))
+                return 0;
+            store = rockboxUsbSessionStore;
         } else {
             throw new IllegalArgumentException("unsupported URI " + uri);
         }
@@ -447,6 +514,8 @@ public final class Y2BootRouteProvider extends ContentProvider {
             return "vnd.android.cursor.item/vnd.rockbox.y2.root-ready";
         if (match == ROCKBOX_LAUNCH_AUTHORIZATION)
             return "vnd.android.cursor.item/vnd.rockbox.y2.rockbox-launch";
+        if (match == ROCKBOX_USB_SESSION_AUTHORITY)
+            return "vnd.android.cursor.item/vnd.rockbox.y2.rockbox-usb-session";
         throw new IllegalArgumentException("unsupported URI " + uri);
     }
 
