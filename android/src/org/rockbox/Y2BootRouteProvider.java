@@ -26,6 +26,8 @@ public final class Y2BootRouteProvider extends ContentProvider {
             Uri.parse("content://" + AUTHORITY + "/clock_request");
     public static final Uri CLOCK_RESPONSE_URI =
             Uri.parse("content://" + AUTHORITY + "/clock_response");
+    public static final Uri ROOT_READY_URI =
+            Uri.parse("content://" + AUTHORITY + "/root_ready");
 
     public static final String PROTOCOL_VERSION = "protocol_version";
     public static final String BOOT_ID = "boot_id";
@@ -34,14 +36,18 @@ public final class Y2BootRouteProvider extends ContentProvider {
     public static final String REBOOT = "reboot";
     public static final String STATUS = "status";
     public static final String CLOCK_VALUE = "clock_value";
+    public static final String ROUTE = "route";
+    public static final String ROOT_READY = "root_ready";
     public static final String EXPECTED_PROTOCOL_VERSION = "3";
 
     private static final int REQUEST = 1;
     private static final int RESPONSE = 2;
     private static final int CLOCK_REQUEST = 3;
     private static final int CLOCK_RESPONSE = 4;
+    private static final int ROOT_READY_SIGNAL = 5;
     private static final String REQUEST_STORE = "y2_boot_route_ipc";
     private static final String CLOCK_STORE = "y2_clock_ipc";
+    private static final String ROOT_READY_STORE = "y2_bootanim_ready_ipc";
     private static final String KIND = "kind";
     private static final String KIND_REQUEST = "request";
     private static final String KIND_RESPONSE = "response";
@@ -54,15 +60,18 @@ public final class Y2BootRouteProvider extends ContentProvider {
         URI_MATCHER.addURI(AUTHORITY, "response", RESPONSE);
         URI_MATCHER.addURI(AUTHORITY, "clock_request", CLOCK_REQUEST);
         URI_MATCHER.addURI(AUTHORITY, "clock_response", CLOCK_RESPONSE);
+        URI_MATCHER.addURI(AUTHORITY, "root_ready", ROOT_READY_SIGNAL);
     }
 
     private SharedPreferences requestStore;
     private SharedPreferences clockStore;
+    private SharedPreferences rootReadyStore;
 
     @Override
     public boolean onCreate() {
         requestStore = getContext().getSharedPreferences(REQUEST_STORE, 0);
         clockStore = getContext().getSharedPreferences(CLOCK_STORE, 0);
+        rootReadyStore = getContext().getSharedPreferences(ROOT_READY_STORE, 0);
         return true;
     }
 
@@ -179,6 +188,29 @@ public final class Y2BootRouteProvider extends ContentProvider {
                     CLOCK_RESPONSE_URI, null);
             return Uri.withAppendedPath(CLOCK_RESPONSE_URI, requestId);
         }
+        if (match == ROOT_READY_SIGNAL) {
+            requireAppCaller();
+            String protocolVersion = stringValue(values, PROTOCOL_VERSION);
+            String bootId = stringValue(values, BOOT_ID);
+            String route = stringValue(values, ROUTE);
+            String rootReady = stringValue(values, ROOT_READY);
+            if (!EXPECTED_PROTOCOL_VERSION.equals(protocolVersion)
+                    || !isCurrentBootId(bootId)
+                    || !Y2BootState.BOOT_ROCKBOX.equals(route)
+                    || !"1".equals(rootReady)) {
+                throw new IllegalArgumentException("invalid root-ready signal");
+            }
+            boolean committed = rootReadyStore.edit().clear()
+                    .putString(PROTOCOL_VERSION, protocolVersion)
+                    .putString(BOOT_ID, bootId)
+                    .putString(ROUTE, route)
+                    .putString(ROOT_READY, rootReady)
+                    .commit();
+            if (!committed)
+                throw new IllegalStateException("root-ready commit failed");
+            getContext().getContentResolver().notifyChange(ROOT_READY_URI, null);
+            return Uri.withAppendedPath(ROOT_READY_URI, bootId);
+        }
         throw new IllegalArgumentException("unsupported URI " + uri);
     }
 
@@ -259,6 +291,24 @@ public final class Y2BootRouteProvider extends ContentProvider {
                     getContext().getContentResolver(), CLOCK_RESPONSE_URI);
             return cursor;
         }
+        if (match == ROOT_READY_SIGNAL) {
+            requireBrokerCaller();
+            String[] columns = {
+                PROTOCOL_VERSION, BOOT_ID, ROUTE, ROOT_READY
+            };
+            MatrixCursor cursor = new MatrixCursor(columns);
+            if ("1".equals(rootReadyStore.getString(ROOT_READY, null))) {
+                cursor.addRow(new Object[] {
+                    rootReadyStore.getString(PROTOCOL_VERSION, null),
+                    rootReadyStore.getString(BOOT_ID, null),
+                    rootReadyStore.getString(ROUTE, null),
+                    rootReadyStore.getString(ROOT_READY, null)
+                });
+            }
+            cursor.setNotificationUri(
+                    getContext().getContentResolver(), ROOT_READY_URI);
+            return cursor;
+        }
         throw new IllegalArgumentException("unsupported URI " + uri);
     }
 
@@ -287,6 +337,11 @@ public final class Y2BootRouteProvider extends ContentProvider {
             if (!KIND_RESPONSE.equals(clockStore.getString(KIND, null)))
                 return 0;
             store = clockStore;
+        } else if (match == ROOT_READY_SIGNAL) {
+            requireAppOrBrokerCaller();
+            if (!"1".equals(rootReadyStore.getString(ROOT_READY, null)))
+                return 0;
+            store = rootReadyStore;
         } else {
             throw new IllegalArgumentException("unsupported URI " + uri);
         }
@@ -313,6 +368,8 @@ public final class Y2BootRouteProvider extends ContentProvider {
             return "vnd.android.cursor.item/vnd.rockbox.y2.clock-request";
         if (match == CLOCK_RESPONSE)
             return "vnd.android.cursor.item/vnd.rockbox.y2.clock-response";
+        if (match == ROOT_READY_SIGNAL)
+            return "vnd.android.cursor.item/vnd.rockbox.y2.root-ready";
         throw new IllegalArgumentException("unsupported URI " + uri);
     }
 
