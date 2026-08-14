@@ -55,6 +55,8 @@ public class RockboxActivity extends Activity
     public void onCreate(Bundle savedInstanceState) 
     {
         Y2Marker.installUncaughtExceptionHandler();
+        Y2RockboxLaunchAuthorization.adopt(
+                this, "RockboxActivity:onCreate");
         if (!Y2BootState.canLaunchRockbox(this, "RockboxActivity:onCreate")) {
             Y2Marker.write(this, "RockboxActivity:finish denied by launch guard "
                     + Y2BootState.describe(this));
@@ -132,7 +134,15 @@ public class RockboxActivity extends Activity
                             "RockboxActivity:live mounted storage overrides"
                             + " stale cross-process return event");
                 }
-                Y2BootState.completeUsbStorageReturn(this, "activity-storage-gate");
+                if (Y2RockboxLaunchAuthorization
+                        .isCurrentProcessAuthorized()) {
+                    Y2Marker.write(this,
+                            "RockboxActivity:route process owns USB return"
+                            + " completion after first framebuffer");
+                } else {
+                    Y2BootState.completeUsbStorageReturn(
+                            this, "activity-storage-gate");
+                }
             }
             startRockboxService();
         } else if (attempt < MAX_ATTEMPTS - 1) {
@@ -250,8 +260,10 @@ public class RockboxActivity extends Activity
         if (Y2BootState.isUsbReturnPending(this)
                 && Y2BootState.isLatestStorageEventReturnCandidate(this)
                 && Y2BootState.storageEventAgeMs(this) >= USB_RETURN_SETTLE_MS) {
-            Y2BootState.completeUsbStorageReturn(this,
-                    "existing-activity-stable-storage-reassert");
+            if (!Y2RockboxLaunchAuthorization.isCurrentProcessAuthorized()) {
+                Y2BootState.completeUsbStorageReturn(this,
+                        "existing-activity-stable-storage-reassert");
+            }
         }
         Y2Marker.write(this, "RockboxActivity:onNewIntent "
                 + Y2BootState.describe(this));

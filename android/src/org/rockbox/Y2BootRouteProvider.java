@@ -9,6 +9,7 @@ import android.database.MatrixCursor;
 import android.net.Uri;
 import android.os.Binder;
 import android.os.Process;
+import android.os.SystemClock;
 
 /**
  * Narrow Binder mailbox between Boot Settings and the root-owned save helper.
@@ -28,6 +29,8 @@ public final class Y2BootRouteProvider extends ContentProvider {
             Uri.parse("content://" + AUTHORITY + "/clock_response");
     public static final Uri ROOT_READY_URI =
             Uri.parse("content://" + AUTHORITY + "/root_ready");
+    public static final Uri ROCKBOX_LAUNCH_URI =
+            Uri.parse("content://" + AUTHORITY + "/rockbox_launch");
 
     public static final String PROTOCOL_VERSION = "protocol_version";
     public static final String BOOT_ID = "boot_id";
@@ -38,6 +41,9 @@ public final class Y2BootRouteProvider extends ContentProvider {
     public static final String CLOCK_VALUE = "clock_value";
     public static final String ROUTE = "route";
     public static final String ROOT_READY = "root_ready";
+    public static final String AUTHORIZED = "authorized";
+    public static final String AUTHORIZED_ELAPSED_MS = "authorized_elapsed_ms";
+    public static final String REASON = "reason";
     public static final String EXPECTED_PROTOCOL_VERSION = "3";
 
     private static final int REQUEST = 1;
@@ -45,9 +51,12 @@ public final class Y2BootRouteProvider extends ContentProvider {
     private static final int CLOCK_REQUEST = 3;
     private static final int CLOCK_RESPONSE = 4;
     private static final int ROOT_READY_SIGNAL = 5;
+    private static final int ROCKBOX_LAUNCH_AUTHORIZATION = 6;
     private static final String REQUEST_STORE = "y2_boot_route_ipc";
     private static final String CLOCK_STORE = "y2_clock_ipc";
     private static final String ROOT_READY_STORE = "y2_bootanim_ready_ipc";
+    private static final String ROCKBOX_LAUNCH_STORE =
+            "y2_rockbox_launch_ipc";
     private static final String KIND = "kind";
     private static final String KIND_REQUEST = "request";
     private static final String KIND_RESPONSE = "response";
@@ -61,17 +70,22 @@ public final class Y2BootRouteProvider extends ContentProvider {
         URI_MATCHER.addURI(AUTHORITY, "clock_request", CLOCK_REQUEST);
         URI_MATCHER.addURI(AUTHORITY, "clock_response", CLOCK_RESPONSE);
         URI_MATCHER.addURI(AUTHORITY, "root_ready", ROOT_READY_SIGNAL);
+        URI_MATCHER.addURI(
+                AUTHORITY, "rockbox_launch", ROCKBOX_LAUNCH_AUTHORIZATION);
     }
 
     private SharedPreferences requestStore;
     private SharedPreferences clockStore;
     private SharedPreferences rootReadyStore;
+    private SharedPreferences rockboxLaunchStore;
 
     @Override
     public boolean onCreate() {
         requestStore = getContext().getSharedPreferences(REQUEST_STORE, 0);
         clockStore = getContext().getSharedPreferences(CLOCK_STORE, 0);
         rootReadyStore = getContext().getSharedPreferences(ROOT_READY_STORE, 0);
+        rockboxLaunchStore = getContext().getSharedPreferences(
+                ROCKBOX_LAUNCH_STORE, 0);
         return true;
     }
 
@@ -211,6 +225,38 @@ public final class Y2BootRouteProvider extends ContentProvider {
             getContext().getContentResolver().notifyChange(ROOT_READY_URI, null);
             return Uri.withAppendedPath(ROOT_READY_URI, bootId);
         }
+        if (match == ROCKBOX_LAUNCH_AUTHORIZATION) {
+            requireAppCaller();
+            String protocolVersion = stringValue(values, PROTOCOL_VERSION);
+            String bootId = stringValue(values, BOOT_ID);
+            String route = stringValue(values, ROUTE);
+            String authorized = stringValue(values, AUTHORIZED);
+            String reason = stringValue(values, REASON);
+            if (!EXPECTED_PROTOCOL_VERSION.equals(protocolVersion)
+                    || !isCurrentBootId(bootId)
+                    || !Y2BootState.BOOT_ROCKBOX.equals(route)
+                    || !"1".equals(authorized)
+                    || !isReason(reason)) {
+                throw new IllegalArgumentException(
+                        "invalid Rockbox launch authorization");
+            }
+            long authorizedAt = SystemClock.elapsedRealtime();
+            boolean committed = rockboxLaunchStore.edit().clear()
+                    .putString(PROTOCOL_VERSION, protocolVersion)
+                    .putString(BOOT_ID, bootId)
+                    .putString(ROUTE, route)
+                    .putString(AUTHORIZED, authorized)
+                    .putLong(AUTHORIZED_ELAPSED_MS, authorizedAt)
+                    .putString(REASON, reason)
+                    .commit();
+            if (!committed)
+                throw new IllegalStateException(
+                        "Rockbox launch authorization commit failed");
+            getContext().getContentResolver().notifyChange(
+                    ROCKBOX_LAUNCH_URI, null);
+            return Uri.withAppendedPath(
+                    ROCKBOX_LAUNCH_URI, Long.toString(authorizedAt));
+        }
         throw new IllegalArgumentException("unsupported URI " + uri);
     }
 
@@ -309,6 +355,30 @@ public final class Y2BootRouteProvider extends ContentProvider {
                     getContext().getContentResolver(), ROOT_READY_URI);
             return cursor;
         }
+        if (match == ROCKBOX_LAUNCH_AUTHORIZATION) {
+            requireAppCaller();
+            String[] columns = {
+                PROTOCOL_VERSION, BOOT_ID, ROUTE, AUTHORIZED,
+                AUTHORIZED_ELAPSED_MS, REASON
+            };
+            MatrixCursor cursor = new MatrixCursor(columns);
+            String bootId = rockboxLaunchStore.getString(BOOT_ID, null);
+            if ("1".equals(rockboxLaunchStore.getString(AUTHORIZED, null))
+                    && isCurrentBootId(bootId)) {
+                cursor.addRow(new Object[] {
+                    rockboxLaunchStore.getString(PROTOCOL_VERSION, null),
+                    bootId,
+                    rockboxLaunchStore.getString(ROUTE, null),
+                    rockboxLaunchStore.getString(AUTHORIZED, null),
+                    Long.valueOf(rockboxLaunchStore.getLong(
+                            AUTHORIZED_ELAPSED_MS, 0L)),
+                    rockboxLaunchStore.getString(REASON, null)
+                });
+            }
+            cursor.setNotificationUri(
+                    getContext().getContentResolver(), ROCKBOX_LAUNCH_URI);
+            return cursor;
+        }
         throw new IllegalArgumentException("unsupported URI " + uri);
     }
 
@@ -342,6 +412,11 @@ public final class Y2BootRouteProvider extends ContentProvider {
             if (!"1".equals(rootReadyStore.getString(ROOT_READY, null)))
                 return 0;
             store = rootReadyStore;
+        } else if (match == ROCKBOX_LAUNCH_AUTHORIZATION) {
+            requireAppCaller();
+            if (!"1".equals(rockboxLaunchStore.getString(AUTHORIZED, null)))
+                return 0;
+            store = rockboxLaunchStore;
         } else {
             throw new IllegalArgumentException("unsupported URI " + uri);
         }
@@ -370,6 +445,8 @@ public final class Y2BootRouteProvider extends ContentProvider {
             return "vnd.android.cursor.item/vnd.rockbox.y2.clock-response";
         if (match == ROOT_READY_SIGNAL)
             return "vnd.android.cursor.item/vnd.rockbox.y2.root-ready";
+        if (match == ROCKBOX_LAUNCH_AUTHORIZATION)
+            return "vnd.android.cursor.item/vnd.rockbox.y2.rockbox-launch";
         throw new IllegalArgumentException("unsupported URI " + uri);
     }
 
@@ -445,6 +522,19 @@ public final class Y2BootRouteProvider extends ContentProvider {
         for (int i = 0; i < value.length(); i++) {
             if (i != 8 && !Character.isDigit(value.charAt(i)))
                 return false;
+        }
+        return true;
+    }
+
+    private static boolean isReason(String value) {
+        if (value == null || value.length() < 1 || value.length() > 80)
+            return false;
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (!(Character.isLetterOrDigit(c) || c == '-'
+                    || c == '_' || c == ':')) {
+                return false;
+            }
         }
         return true;
     }

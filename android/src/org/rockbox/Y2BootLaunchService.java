@@ -146,6 +146,13 @@ public class Y2BootLaunchService extends Service {
     private void launchRockbox(String reason) {
         RockboxService service = RockboxService.getInstance();
         boolean foregroundExisting = service != null && service.isRockboxRunning();
+        if (!Y2RockboxLaunchAuthorization.arm(
+                this, "boot-launch-service:" + reason)) {
+            Y2Marker.write(this,
+                    "Y2BootLaunchService:authorization failed reason=" + reason);
+            stopSelf();
+            return;
+        }
         if (!Y2BootState.canLaunchRockbox(this, reason)) {
             Y2Marker.write(this, "Y2BootLaunchService:deny launch reason="
                     + reason + " " + Y2BootState.describe(this));

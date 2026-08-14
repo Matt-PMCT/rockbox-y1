@@ -18,6 +18,7 @@ public final class Y2BootState {
     public static final String SELECT_UNSET = "unset";
 
     private static final String PREFS = "y2_boot_state";
+    private static final String PROCESS_PREFS = "y2_rockbox_process_state";
     private static final String KEY_DEFAULT_BOOT = "default_boot";
     private static final String KEY_SELECTED_FIRMWARE = "selected_firmware";
     private static final String KEY_BOOT_ELAPSED_MS = "boot_elapsed_ms";
@@ -80,9 +81,9 @@ public final class Y2BootState {
                 .putString(KEY_DETECTED_BUTTON, "unknown")
                 .putString(KEY_RESOLVED_ACTION, SELECT_UNSET)
                 .putString(KEY_ROCKBOX_LAUNCH_REASON, "reset-session")
-                .putBoolean(KEY_ROCKBOX_RELAUNCH_BLOCKED, false)
-                .putInt(KEY_RAPID_ROCKBOX_FAILURES, 0)
                 .commit();
+        clearRockboxProcessState(context);
+        Y2RockboxLaunchAuthorization.clear(context, "reset-session");
     }
 
     public static void noteBoot(Context context) {
@@ -95,9 +96,9 @@ public final class Y2BootState {
                 .putString(KEY_DETECTED_BUTTON, "unknown")
                 .putString(KEY_RESOLVED_ACTION, SELECT_UNSET)
                 .putString(KEY_ROCKBOX_LAUNCH_REASON, "boot-start")
-                .putBoolean(KEY_ROCKBOX_RELAUNCH_BLOCKED, false)
-                .putInt(KEY_RAPID_ROCKBOX_FAILURES, 0)
                 .commit();
+        clearRockboxProcessState(context);
+        Y2RockboxLaunchAuthorization.clear(context, "boot-start");
     }
 
     public static void migrateV17Selection(Context context) {
@@ -154,11 +155,13 @@ public final class Y2BootState {
         String route = normalizeSelected(p.getString(KEY_SELECTED_ROUTE, selected));
         String physicalRoute = Y2FirmwareRouteProperty.read();
         String effectiveRoute = getCurrentFirmwareRoute(context);
-        boolean result = BOOT_ROCKBOX.equals(selected)
+        boolean binderAuthorized =
+                Y2RockboxLaunchAuthorization.isCurrentProcessAuthorized();
+        boolean result = binderAuthorized || (BOOT_ROCKBOX.equals(selected)
                 && BOOT_ROCKBOX.equals(route)
                 && BOOT_ROCKBOX.equals(effectiveRoute)
                 && allowed
-                && now >= lockoutUntil;
+                && now >= lockoutUntil);
         Y2Marker.write(context, "RockboxLaunchGuard: "
                 + (result ? "allow" : "deny")
                 + " reason=" + reason
@@ -167,6 +170,7 @@ public final class Y2BootState {
                 + " physicalRoute=" + physicalRoute
                 + " effectiveRoute=" + effectiveRoute
                 + " rockboxLaunchAllowed=" + allowed
+                + " binderAuthorized=" + binderAuthorized
                 + " stockLockoutUntilMs=" + lockoutUntil
                 + " nowMs=" + now
                 + " launchReason=" + p.getString(KEY_ROCKBOX_LAUNCH_REASON, ""));
@@ -181,6 +185,7 @@ public final class Y2BootState {
                 .putString(KEY_RESOLVED_ACTION, normalized);
         applyLaunchPolicy(editor, normalized, reason);
         editor.commit();
+        Y2RockboxLaunchAuthorization.clear(context, reason);
         Y2Marker.write(context, "BootState:blockRockboxLaunch reason=" + reason
                 + " " + describe(context));
     }
@@ -511,6 +516,8 @@ public final class Y2BootState {
      * reused as the effective destination after Boot Settings remaps it.
      */
     public static String getCurrentFirmwareRoute(Context context) {
+        if (Y2RockboxLaunchAuthorization.isCurrentProcessAuthorized())
+            return BOOT_ROCKBOX;
         SharedPreferences p = prefs(context);
         if (!isCurrentFirmwareSession(p))
             return SELECT_UNSET;
@@ -545,16 +552,24 @@ public final class Y2BootState {
                     + " reason=" + reason);
             return;
         }
+        if (Y2RockboxLaunchAuthorization.isCurrentProcessAuthorized()) {
+            Y2Marker.write(context,
+                    "BootState:rockboxUsbSessionReady reason=" + reason
+                    + " owner=binder-launch-authorization");
+            return;
+        }
         prefs(context).edit()
                 .putBoolean(KEY_ROCKBOX_USB_SESSION_READY, true)
                 .commit();
-        Y2Marker.write(context, "BootState:rockboxUsbSessionReady reason=" + reason);
+        Y2Marker.write(context, "BootState:rockboxUsbSessionReady reason=" + reason
+                + " owner=legacy-route-state");
     }
 
     public static boolean isRockboxUsbSessionReady(Context context) {
         SharedPreferences p = prefs(context);
-        return isCurrentFirmwareRoute(context, BOOT_ROCKBOX)
-                && p.getBoolean(KEY_ROCKBOX_USB_SESSION_READY, false);
+        return Y2RockboxLaunchAuthorization.isCurrentProcessAuthorized()
+                || (isCurrentFirmwareRoute(context, BOOT_ROCKBOX)
+                && p.getBoolean(KEY_ROCKBOX_USB_SESSION_READY, false));
     }
 
     public static void noteExpectedRockboxExit(Context context, String reason) {
@@ -606,7 +621,8 @@ public final class Y2BootState {
     }
 
     public static boolean beginRockboxProcessLaunch(Context context, String reason) {
-        SharedPreferences p = prefs(context);
+        SharedPreferences p = processPrefs(context);
+        SharedPreferences routeState = prefs(context);
         long now = SystemClock.elapsedRealtime();
         int pid = Process.myPid();
         int previousPid = p.getInt(KEY_ROCKBOX_PROCESS_PID, 0);
@@ -637,18 +653,13 @@ public final class Y2BootState {
             return false;
         }
 
-        boolean expectedExit = p.getBoolean(KEY_EXPECTED_ROCKBOX_EXIT, false);
-        long expectedAt = p.getLong(KEY_EXPECTED_ROCKBOX_EXIT_AT_MS, 0L);
+        boolean expectedExit = routeState.getBoolean(
+                KEY_EXPECTED_ROCKBOX_EXIT, false);
+        long expectedAt = routeState.getLong(KEY_EXPECTED_ROCKBOX_EXIT_AT_MS, 0L);
         boolean expectedExitCurrent = expectedExit && now >= expectedAt
                 && now - expectedAt <= EXPECTED_EXIT_WINDOW_MS;
 
         if (previousPid == pid && previousPid != 0) {
-            if (expectedExit) {
-                p.edit()
-                        .putBoolean(KEY_EXPECTED_ROCKBOX_EXIT, false)
-                        .putLong(KEY_EXPECTED_ROCKBOX_EXIT_AT_MS, 0L)
-                        .commit();
-            }
             Y2Marker.write(context, "RelaunchGuard:allow reason=same-process"
                     + " request=" + reason + " pid=" + pid
                     + " healthy=" + previousHealthy);
@@ -673,8 +684,6 @@ public final class Y2BootState {
             p.edit()
                     .putInt(KEY_RAPID_ROCKBOX_FAILURES, rapidFailures)
                     .putBoolean(KEY_ROCKBOX_RELAUNCH_BLOCKED, true)
-                    .putBoolean(KEY_EXPECTED_ROCKBOX_EXIT, false)
-                    .putLong(KEY_EXPECTED_ROCKBOX_EXIT_AT_MS, 0L)
                     .commit();
             Y2Marker.write(context, "RelaunchGuard:block reason=rapid-process-loss"
                     + " request=" + reason
@@ -693,8 +702,6 @@ public final class Y2BootState {
                 .putString(KEY_ROCKBOX_PROCESS_BOOT_ID, bootId)
                 .putInt(KEY_RAPID_ROCKBOX_FAILURES, rapidFailures)
                 .putBoolean(KEY_ROCKBOX_RELAUNCH_BLOCKED, false)
-                .putBoolean(KEY_EXPECTED_ROCKBOX_EXIT, false)
-                .putLong(KEY_EXPECTED_ROCKBOX_EXIT_AT_MS, 0L)
                 .commit();
         Y2Marker.write(context, "RelaunchGuard:allow reason=process-start"
                 + " request=" + reason
@@ -708,7 +715,7 @@ public final class Y2BootState {
     }
 
     public static void markRockboxProcessHealthy(Context context, String reason) {
-        SharedPreferences p = prefs(context);
+        SharedPreferences p = processPrefs(context);
         int pid = Process.myPid();
         if (p.getInt(KEY_ROCKBOX_PROCESS_PID, 0) != pid)
             return;
@@ -722,7 +729,7 @@ public final class Y2BootState {
     }
 
     public static boolean isRockboxRelaunchBlocked(Context context) {
-        SharedPreferences p = prefs(context);
+        SharedPreferences p = processPrefs(context);
         if (!p.getBoolean(KEY_ROCKBOX_RELAUNCH_BLOCKED, false))
             return false;
         String currentBootId = readBootId();
@@ -767,9 +774,10 @@ public final class Y2BootState {
                 + " storageReturnCandidate=" + isLatestStorageEventReturnCandidate(context)
                 + " rockboxUsbSessionReady=" + isRockboxUsbSessionReady(context)
                 + " rapidRockboxFailures="
-                + prefs(context).getInt(KEY_RAPID_ROCKBOX_FAILURES, 0)
+                + processPrefs(context).getInt(KEY_RAPID_ROCKBOX_FAILURES, 0)
                 + " relaunchBlocked="
-                + prefs(context).getBoolean(KEY_ROCKBOX_RELAUNCH_BLOCKED, false)
+                + processPrefs(context).getBoolean(
+                        KEY_ROCKBOX_RELAUNCH_BLOCKED, false)
                 + " rockboxLaunchAllowed="
                 + prefs(context).getBoolean(KEY_ROCKBOX_LAUNCH_ALLOWED, false)
                 + " stockLockoutUntilMs="
@@ -785,6 +793,14 @@ public final class Y2BootState {
          */
         return context.getSharedPreferences(PREFS,
                 Context.MODE_PRIVATE | Context.MODE_MULTI_PROCESS);
+    }
+
+    private static SharedPreferences processPrefs(Context context) {
+        return context.getSharedPreferences(PROCESS_PREFS, Context.MODE_PRIVATE);
+    }
+
+    private static void clearRockboxProcessState(Context context) {
+        processPrefs(context).edit().clear().commit();
     }
 
     static String currentBootId() {

@@ -99,6 +99,12 @@ public class Y2FirmwareRouteReceiver extends BroadcastReceiver {
         }
 
         Y2BootState.prepareRockboxLaunch(context, "screen-on-route-owner");
+        if (!Y2RockboxLaunchAuthorization.arm(
+                context, "screen-on-route-owner")) {
+            Y2Marker.write(context,
+                    "FirmwareRoute:screen-on authorization failed");
+            return;
+        }
         Intent activity = new Intent(context, RockboxActivity.class);
         activity.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
                 | Intent.FLAG_ACTIVITY_CLEAR_TOP

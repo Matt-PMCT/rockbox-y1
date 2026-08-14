@@ -464,6 +464,17 @@ public class Y2RouteShieldService extends Service {
     }
 
     private void launchRockbox(String reason) {
+        if (!Y2RockboxLaunchAuthorization.arm(
+                this, "route-shield:" + reason)) {
+            Y2Marker.write(this,
+                    "Y2RouteShieldService:launch authorization failed"
+                    + " reason=" + reason);
+            hideShield("rockbox-authorization-failed");
+            mode = MODE_IDLE;
+            launchRequested = false;
+            stopSelf();
+            return;
+        }
         launchRequested = true;
         launchRequestedMs = SystemClock.elapsedRealtime();
         Y2BootState.prepareRockboxLaunch(this, "route-shield-" + reason);
