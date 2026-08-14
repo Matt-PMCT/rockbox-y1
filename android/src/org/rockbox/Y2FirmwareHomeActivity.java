@@ -8,13 +8,11 @@ import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.graphics.Color;
 import android.os.Bundle;
-import android.os.Environment;
 import android.os.Handler;
 import android.os.SystemClock;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
-import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -239,14 +237,7 @@ public class Y2FirmwareHomeActivity extends Activity {
                         + Y2BootState.describe(this));
                 return;
             }
-            if (isStorageReady()) {
-                startOwnedRoute(route);
-            } else {
-                Y2Marker.write(this,
-                        "FirmwareHome:hold rockbox until storage mounted state="
-                        + Environment.getExternalStorageState());
-                handler.postDelayed(routePoll, POLL_MS);
-            }
+            startOwnedRoute(route);
             return;
         }
 
@@ -306,14 +297,6 @@ public class Y2FirmwareHomeActivity extends Activity {
         lastDispatchedRoute = route;
         lastDispatchAt = now;
         return true;
-    }
-
-    private boolean isStorageReady() {
-        if (!Environment.MEDIA_MOUNTED.equals(Environment.getExternalStorageState()))
-            return false;
-        File directory = Environment.getExternalStorageDirectory();
-        return directory != null && directory.isDirectory()
-                && directory.canRead() && directory.canWrite();
     }
 
 }

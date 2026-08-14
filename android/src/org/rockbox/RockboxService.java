@@ -1003,6 +1003,7 @@ public class RockboxService extends Service
     public void notifyRockboxRootReady()
     {
         try {
+            boolean releaseReadyPublished = publishBootAnimationRootReady();
             Vibrator vibrator = (Vibrator) getSystemService(VIBRATOR_SERVICE);
             if (vibrator != null)
                 vibrator.vibrate(45L);
@@ -1010,10 +1011,30 @@ public class RockboxService extends Service
             ready.setAction(Y2RouteShieldService.ACTION_ROOT_READY);
             startService(ready);
             Y2Marker.write(this,
-                    "RockboxService:root menu ready haptic and shield signal");
+                    "RockboxService:root menu ready haptic and native release marker"
+                    + " published=" + releaseReadyPublished);
         } catch (Throwable t) {
             Y2Marker.write(this,
                     "RockboxService:root menu readiness signal failed", t);
+        }
+    }
+
+    private boolean publishBootAnimationRootReady()
+    {
+        try {
+            ContentValues ready = new ContentValues();
+            ready.put(Y2BootRouteProvider.PROTOCOL_VERSION,
+                    Y2BootRouteProvider.EXPECTED_PROTOCOL_VERSION);
+            ready.put(Y2BootRouteProvider.BOOT_ID,
+                    Y2BootState.currentBootId());
+            ready.put(Y2BootRouteProvider.ROUTE, Y2BootState.BOOT_ROCKBOX);
+            ready.put(Y2BootRouteProvider.ROOT_READY, "1");
+            return getContentResolver().insert(
+                    Y2BootRouteProvider.ROOT_READY_URI, ready) != null;
+        } catch (Throwable t) {
+            Y2Marker.write(this,
+                    "RockboxService:native bootanimation release publish failed", t);
+            return false;
         }
     }
 
