@@ -98,21 +98,42 @@ public class RockboxActivity extends Activity
                 && storageDir.canRead()
                 && storageDir.canWrite();
         boolean pendingUsbReturn = Y2BootState.isUsbReturnPending(this);
-        boolean quietReturn = !pendingUsbReturn
-                || (Y2BootState.isLatestStorageEventReturnCandidate(this)
-                && Y2BootState.storageEventAgeMs(this) >= USB_RETURN_SETTLE_MS);
+        boolean persistedReturnCandidate =
+                Y2BootState.isLatestStorageEventReturnCandidate(this);
         boolean secondaryReady = !Y2BootState.isSecondaryStorageExpected(this)
                 || new File("/storage/sdcard1").canRead()
                 || attempt >= 15;
+        /*
+         * The storage receiver runs in :route while this activity runs in the
+         * main process. Android 4.4's MODE_MULTI_PROCESS cache can retain the
+         * preceding MEDIA_UNMOUNTED value even after :route has committed
+         * MEDIA_MOUNTED. Live, readable mounted volumes are the authoritative
+         * return gate: unlike the preference, they cannot be true while mass
+         * storage still owns the media.
+         */
+        boolean verifiedMountedReturn = pendingUsbReturn
+                && primaryReady && secondaryReady;
+        boolean quietReturn = !pendingUsbReturn
+                || verifiedMountedReturn
+                || (persistedReturnCandidate
+                && Y2BootState.storageEventAgeMs(this) >= USB_RETURN_SETTLE_MS);
         Y2Marker.write(this, "RockboxActivity:storageGate"
                 + " pendingUsbReturn=" + pendingUsbReturn
+                + " persistedReturnCandidate=" + persistedReturnCandidate
+                + " verifiedMountedReturn=" + verifiedMountedReturn
                 + " quietReturn=" + quietReturn
                 + " storageEventAgeMs=" + Y2BootState.storageEventAgeMs(this)
                 + " secondaryExpected=" + Y2BootState.isSecondaryStorageExpected(this)
                 + " secondaryReady=" + secondaryReady);
         if (primaryReady && quietReturn && secondaryReady) {
-            if (pendingUsbReturn)
+            if (pendingUsbReturn) {
+                if (verifiedMountedReturn && !persistedReturnCandidate) {
+                    Y2Marker.write(this,
+                            "RockboxActivity:live mounted storage overrides"
+                            + " stale cross-process return event");
+                }
                 Y2BootState.completeUsbStorageReturn(this, "activity-storage-gate");
+            }
             startRockboxService();
         } else if (attempt < MAX_ATTEMPTS - 1) {
             new Handler().postDelayed(new Runnable() {
