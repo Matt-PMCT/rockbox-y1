@@ -95,13 +95,24 @@ public class RockboxFramebuffer extends SurfaceView
         setFocusable(true);
         setFocusableInTouchMode(true);
         setClickable(true);
+        /*
+         * The Y2 framework can apply its own focus/navigation feedback to a
+         * focused View in addition to Rockbox's explicit Vibrator request.
+         * Keep all feedback for the Rockbox route under the bounded setting
+         * below.  These flags are View-local, so Stock UI feedback is not
+         * changed when Rockbox is not foreground.
+         */
+        setHapticFeedbackEnabled(false);
+        setSoundEffectsEnabled(false);
         /* don't draw until native is ready (2nd stage) */
         setEnabled(false);
         Y2Marker.write(markerContext,
                 "RockboxFramebuffer:constructed displayMetrics="
                 + metrics.widthPixels + "x" + metrics.heightPixels
                 + " densityDpi=" + metrics.densityDpi
-                + " density=" + metrics.density);
+                + " density=" + metrics.density
+                + " implicitHaptic=" + isHapticFeedbackEnabled()
+                + " implicitSound=" + isSoundEffectsEnabled());
     }
 
     private void update(ByteBuffer framebuffer)
@@ -239,6 +250,14 @@ public class RockboxFramebuffer extends SurfaceView
 
     public boolean onKeyDown(int keyCode, KeyEvent event)
     {
+        if (keyCode == KeyEvent.KEYCODE_DPAD_UP
+                || keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+            Y2Marker.write(markerContext,
+                    "RockboxWheel:key-down keyCode=" + keyCode
+                    + " repeat=" + event.getRepeatCount()
+                    + " implicitHaptic=" + isHapticFeedbackEnabled()
+                    + " implicitSound=" + isSoundEffectsEnabled());
+        }
         if ((keyCode == CENTER_KEYCODE) && event.getRepeatCount() == 0) {
             centerKeyDownObserved = true;
             centerLongPressDetected = false;
