@@ -90,8 +90,10 @@ void tick_start(unsigned int interval_in_ms)
     ts.it_value.tv_sec = ts.it_interval.tv_sec = 0;
     ts.it_value.tv_nsec = ts.it_interval.tv_nsec = interval_in_ms*1000*1000;
 
-    /* add the timer */
-    ret |= timer_create(CLOCK_REALTIME, &sigev, &timerid);
+    /* Rockbox ticks measure elapsed runtime, not civil time.  CLOCK_REALTIME
+     * can jump when the user changes the device clock and leave sleepers
+     * waiting indefinitely for a tick that was scheduled on the old clock. */
+    ret |= timer_create(CLOCK_MONOTONIC, &sigev, &timerid);
     ret |= timer_settime(timerid, 0, &ts, NULL);
 
     /* Grab the mutex already now and leave it to this thread. We don't
@@ -147,8 +149,8 @@ bool timer_register(int reg_prio, void (*unregister_callback)(void),
     ts.it_value.tv_sec = ts.it_interval.tv_sec = q.quot;
     ts.it_value.tv_nsec = ts.it_interval.tv_nsec = q.rem*1000;
 
-    /* add the timer */
-    ret |= timer_create(CLOCK_REALTIME, &sigev, &timer_tid);
+    /* Hardware-style callbacks must also be immune to wall-clock changes. */
+    ret |= timer_create(CLOCK_MONOTONIC, &sigev, &timer_tid);
     ret |= timer_settime(timer_tid, 0, &ts, NULL);
 
     global_timer_callback = timer_callback;
