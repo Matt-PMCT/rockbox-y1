@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
 	package="org.rockbox"
-	android:versionCode="107"
-	android:versionName="1.0-beta2-07-bluetooth-v2"
+	android:versionCode="108"
+	android:versionName="1.0-beta2-08-pictureflow-v1"
 	android:installLocation="auto">
 	<application android:icon="@drawable/launcher" 
 		android:label="@string/app_name" 
