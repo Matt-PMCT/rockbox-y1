@@ -35,7 +35,6 @@ import android.view.Window;
 import android.view.WindowManager;
 import android.widget.Toast;
 import android.os.Environment;
-import android.provider.Settings;
 import java.io.File;
 
 public class RockboxActivity extends Activity 
@@ -51,8 +50,6 @@ public class RockboxActivity extends Activity
             | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
     private boolean framebufferAttached;
     private boolean fullscreenLifecycleActive;
-    private boolean vendorWheelHapticSuppressed;
-    private int previousVendorHapticSetting = 1;
     private final Handler fullscreenHandler = new Handler();
     private final Runnable fullscreenReassert = new Runnable() {
         @Override
@@ -289,7 +286,7 @@ public class RockboxActivity extends Activity
     public void onResume()
     {
         super.onResume();
-        suppressVendorWheelHaptic("onResume");
+        Y2WheelHapticIsolation.enterRockbox(this, "onResume");
         Y2Marker.write(this, "RockboxActivity:onResume " + Y2BootState.describe(this));
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
                 | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON);
@@ -386,7 +383,7 @@ public class RockboxActivity extends Activity
     {
         fullscreenLifecycleActive = false;
         fullscreenHandler.removeCallbacks(fullscreenReassert);
-        restoreVendorWheelHaptic("onPause");
+        Y2WheelHapticIsolation.leaveRockbox(this, "onPause");
         super.onPause();
         Y2Marker.write(this, "RockboxActivity:onPause " + Y2BootState.describe(this));
         /* this will cause the framebuffer's Surface to be destroyed, enabling
@@ -411,76 +408,10 @@ public class RockboxActivity extends Activity
     {
         fullscreenLifecycleActive = false;
         fullscreenHandler.removeCallbacks(fullscreenReassert);
-        restoreVendorWheelHaptic("onDestroy");
+        Y2WheelHapticIsolation.leaveRockbox(this, "onDestroy");
         super.onDestroy();
         Y2Marker.write(this, "RockboxActivity:onDestroy " + Y2BootState.describe(this));
         setServiceActivity(false);
     }
 
-    /*
-     * This MediaTek Android build vibrates DPAD_UP/DOWN inside InputReader,
-     * before the event reaches RockboxFramebuffer.  InputReader consults the
-     * global HAPTIC_FEEDBACK_ENABLED setting for every key and otherwise
-     * starts a fixed 60 ms vibration.  Rockbox cannot cancel that vibration
-     * early enough to make its own 0 ms choice silent.
-     *
-     * Suppress the vendor path only for the lifetime of the foreground
-     * Rockbox activity.  The prior value is restored before USB, Stock, or
-     * any other activity takes foreground ownership.  Rockbox's explicit
-     * bounded vibrator path remains the sole wheel-feedback owner here.
-     */
-    private void suppressVendorWheelHaptic(String reason)
-    {
-        if (vendorWheelHapticSuppressed)
-            return;
-        try {
-            previousVendorHapticSetting = Settings.System.getInt(
-                    getContentResolver(),
-                    Settings.System.HAPTIC_FEEDBACK_ENABLED, 1);
-            boolean wrote = Settings.System.putInt(
-                    getContentResolver(),
-                    Settings.System.HAPTIC_FEEDBACK_ENABLED, 0);
-            int observed = Settings.System.getInt(
-                    getContentResolver(),
-                    Settings.System.HAPTIC_FEEDBACK_ENABLED, -1);
-            vendorWheelHapticSuppressed = wrote && observed == 0;
-            Y2Marker.write(this,
-                    "RockboxWheel:vendor-haptic suppress reason=" + reason
-                    + " previous=" + previousVendorHapticSetting
-                    + " wrote=" + wrote
-                    + " observed=" + observed
-                    + " active=" + vendorWheelHapticSuppressed);
-        } catch (Throwable t) {
-            vendorWheelHapticSuppressed = false;
-            Y2Marker.write(this,
-                    "RockboxWheel:vendor-haptic suppress failed reason=" + reason,
-                    t);
-        }
-    }
-
-    private void restoreVendorWheelHaptic(String reason)
-    {
-        if (!vendorWheelHapticSuppressed)
-            return;
-        try {
-            boolean wrote = Settings.System.putInt(
-                    getContentResolver(),
-                    Settings.System.HAPTIC_FEEDBACK_ENABLED,
-                    previousVendorHapticSetting);
-            int observed = Settings.System.getInt(
-                    getContentResolver(),
-                    Settings.System.HAPTIC_FEEDBACK_ENABLED, -1);
-            Y2Marker.write(this,
-                    "RockboxWheel:vendor-haptic restore reason=" + reason
-                    + " requested=" + previousVendorHapticSetting
-                    + " wrote=" + wrote
-                    + " observed=" + observed);
-        } catch (Throwable t) {
-            Y2Marker.write(this,
-                    "RockboxWheel:vendor-haptic restore failed reason=" + reason,
-                    t);
-        } finally {
-            vendorWheelHapticSuppressed = false;
-        }
-    }
 }
