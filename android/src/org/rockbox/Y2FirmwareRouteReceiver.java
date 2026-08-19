@@ -50,6 +50,14 @@ public class Y2FirmwareRouteReceiver extends BroadcastReceiver {
         Y2BootState.beginFirmwareRouteSession(
                 context, route, "FirmwareRoute:authenticated-physical-route");
 
+        if (!Y2BootState.BOOT_ROCKBOX.equals(route)) {
+            boolean isolated = Y2WheelHapticIsolation.enterExternalRoute(
+                    context, route);
+            Y2Marker.write(context,
+                    "FirmwareRoute:external haptic isolation route=" + route
+                    + " ready=" + isolated);
+        }
+
         if (Y2BootState.BOOT_ROCKBOX.equals(route)) {
             Y2BootState.prepareRockboxLaunch(context, "firmware-route");
             Intent coordinator = new Intent(context, Y2RouteShieldService.class);
