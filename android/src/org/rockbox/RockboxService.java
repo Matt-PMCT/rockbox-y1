@@ -43,6 +43,7 @@ import android.app.Activity;
 import android.app.AlarmManager;
 import android.app.AlertDialog;
 import android.app.Service;
+import android.content.Context;
 import android.content.DialogInterface;
 import android.content.ContentValues;
 import android.content.Intent;
@@ -961,14 +962,19 @@ public class RockboxService extends Service
      */
     public boolean launchBluetoothSettings()
     {
-        if (externalAppsManager == null) {
-            externalAppsManager = new ExternalAppsManager(this);
-        }
-
         Y2Marker.write(this,
                 "BluetoothSettings:request source=rockbox-settings-menu");
         try {
-            boolean launched = externalAppsManager.launchBluetoothSettings();
+            Activity activity = getActivity();
+            Context launchContext = activity == null ? this : activity;
+            Y2Marker.write(this,
+                    "BluetoothSettings:launch context="
+                    + (activity == null ? "service" : "activity"));
+            /* Do not reuse the service-context app manager here. Keeping the
+             * Settings activity in Rockbox's task gives Back a deterministic
+             * return target and avoids the V99 delayed NEW_TASK regression. */
+            boolean launched = new ExternalAppsManager(launchContext)
+                    .launchBluetoothSettings();
             Y2Marker.write(this,
                     "BluetoothSettings:result launched=" + launched);
             return launched;

@@ -1,5 +1,6 @@
 package org.rockbox.Helper;
 
+import android.app.Activity;
 import android.content.Context;
 import android.content.ComponentName;
 import android.content.Intent;
@@ -140,7 +141,7 @@ public class ExternalAppsManager {
         Y2Marker.write(context, "BluetoothSettings:trying route=action"
                 + " action=" + Settings.ACTION_BLUETOOTH_SETTINGS);
         Intent intent = new Intent(Settings.ACTION_BLUETOOTH_SETTINGS);
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        prepareBluetoothIntent(intent);
         if (tryLaunchBluetoothIntent(intent, "action")) {
             return true;
         }
@@ -152,7 +153,7 @@ public class ExternalAppsManager {
         intent = new Intent();
         intent.setComponent(new ComponentName("com.android.settings",
                 "com.android.settings.Settings$BluetoothSettingsActivity"));
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        prepareBluetoothIntent(intent);
         if (tryLaunchBluetoothIntent(intent, "activity-component")) {
             return true;
         }
@@ -164,7 +165,7 @@ public class ExternalAppsManager {
         intent = new Intent();
         intent.setComponent(new ComponentName("com.android.settings",
                 "com.android.settings.bluetooth.BluetoothSettings"));
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        prepareBluetoothIntent(intent);
         if (tryLaunchBluetoothIntent(intent, "activity-alias")) {
             return true;
         }
@@ -173,7 +174,7 @@ public class ExternalAppsManager {
                 "BluetoothSettings:trying route=wireless-action"
                 + " action=" + Settings.ACTION_WIRELESS_SETTINGS);
         intent = new Intent(Settings.ACTION_WIRELESS_SETTINGS);
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        prepareBluetoothIntent(intent);
         if (tryLaunchBluetoothIntent(intent, "wireless-action")) {
             return true;
         }
@@ -182,7 +183,7 @@ public class ExternalAppsManager {
                 "BluetoothSettings:trying route=settings-action"
                 + " action=" + Settings.ACTION_SETTINGS);
         intent = new Intent(Settings.ACTION_SETTINGS);
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        prepareBluetoothIntent(intent);
         if (tryLaunchBluetoothIntent(intent, "settings-action")) {
             return true;
         }
@@ -210,10 +211,21 @@ public class ExternalAppsManager {
         Y2Marker.write(context,
                 "BluetoothSettings:resolved route=" + route
                 + " activity=" + resolvedComponent);
-        try {
-            launchAfterInputRelease(intent, "BluetoothSettings:" + route);
+        if (resolved == null || resolved.activityInfo == null) {
             Y2Marker.write(context,
-                    "BluetoothSettings:scheduled route=" + route
+                    "BluetoothSettings:reject unresolved route=" + route);
+            return false;
+        }
+        try {
+            /* V92 physically proved that the immediate Settings launch opens
+             * and pairs on this Android 4.4 image. V99 changed this to a
+             * delayed Service-context launch and hardware then showed only a
+             * brief redraw before Rockbox reclaimed the screen. Launch the
+             * resolved Activity synchronously so success means Android
+             * accepted the actual start, not merely a queued Runnable. */
+            context.startActivity(intent);
+            Y2Marker.write(context,
+                    "BluetoothSettings:started route=" + route
                     + " activity=" + resolvedComponent);
             return true;
         } catch (RuntimeException e) {
@@ -222,6 +234,13 @@ public class ExternalAppsManager {
                     + " activity=" + resolvedComponent, e);
             return false;
         }
+    }
+
+    private void prepareBluetoothIntent(Intent intent) {
+        intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP
+                | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        if (!(context instanceof Activity))
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
     }
 
     public boolean launchFMRadio() {
