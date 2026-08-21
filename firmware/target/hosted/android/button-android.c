@@ -33,6 +33,7 @@
 #include "powermgmt.h"
 #include "android_keyevents.h"
 #include "settings.h"
+#include "volume-longpress.h"
 
 extern JNIEnv *env_ptr;
 extern jclass  RockboxService_class;
@@ -44,8 +45,7 @@ JNIEXPORT void JNICALL Java_org_rockbox_RockboxFramebuffer_triggerVibrationNativ
 static int last_y, last_x;
 static int last_btns;
 static int held_buttons = 0;
-static unsigned volume_longpress_pending;
-static bool volume_longpress_triggered;
+static struct volume_longpress_state volume_longpress;
 
 static enum {
     STATE_UNKNOWN,
@@ -84,36 +84,29 @@ Java_org_rockbox_RockboxFramebuffer_buttonHandler(JNIEnv*env, jclass class,
 
     unsigned button = 0;
 
-    /* Optional Y2 volume-button gesture.  Delay an enabled short press until
-     * release so an Android repeat can become exactly one media skip without
-     * first walking the volume through several steps. */
-    if ((keycode == KEYCODE_VOLUME_UP || keycode == KEYCODE_VOLUME_DOWN)
-            && global_settings.volume_longpress_skip)
+    if (keycode == KEYCODE_VOLUME_UP || keycode == KEYCODE_VOLUME_DOWN)
     {
-        unsigned volume_button = key_to_button(keycode);
-        if (state)
+        enum volume_longpress_key volume_key = keycode == KEYCODE_VOLUME_UP
+                ? VOLUME_LONGPRESS_KEY_UP : VOLUME_LONGPRESS_KEY_DOWN;
+        enum volume_longpress_action action = volume_longpress_handle(
+                &volume_longpress, global_settings.volume_longpress_skip,
+                volume_key, state ? VOLUME_LONGPRESS_PRESS
+                                  : VOLUME_LONGPRESS_RELEASE);
+
+        if (action != VOLUME_LONGPRESS_PASSTHROUGH)
         {
-            if (volume_longpress_pending == BUTTON_NONE)
+            button = action == VOLUME_LONGPRESS_VOLUME_UP ? BUTTON_VOL_UP
+                   : action == VOLUME_LONGPRESS_VOLUME_DOWN ? BUTTON_VOL_DOWN
+                   : BUTTON_NONE;
+            if (button != BUTTON_NONE)
             {
-                volume_longpress_pending = volume_button;
-                volume_longpress_triggered = false;
+                wait_rockbox_ready();
+                reset_poweroff_timer();
+                button_queue_post(button, 0);
+                button_queue_post(button | BUTTON_REL, 0);
             }
             return true;
         }
-
-        if (volume_longpress_pending == volume_button)
-        {
-            wait_rockbox_ready();
-            reset_poweroff_timer();
-            if (!volume_longpress_triggered)
-            {
-                button_queue_post(volume_button, 0);
-                button_queue_post(volume_button | BUTTON_REL, 0);
-            }
-            volume_longpress_pending = BUTTON_NONE;
-            volume_longpress_triggered = false;
-        }
-        return true;
     }
 
     /* Trigger one deterministic vibration on key-down. The setting stores
@@ -232,21 +225,27 @@ Java_org_rockbox_RockboxFramebuffer_buttonHandlerRepeat(JNIEnv*env, jclass class
 
     unsigned button = 0;
 
-    if ((keycode == KEYCODE_VOLUME_UP || keycode == KEYCODE_VOLUME_DOWN)
-            && global_settings.volume_longpress_skip)
+    if (keycode == KEYCODE_VOLUME_UP || keycode == KEYCODE_VOLUME_DOWN)
     {
-        unsigned volume_button = key_to_button(keycode);
-        if (volume_longpress_pending == volume_button
-                && !volume_longpress_triggered)
+        enum volume_longpress_key volume_key = keycode == KEYCODE_VOLUME_UP
+                ? VOLUME_LONGPRESS_KEY_UP : VOLUME_LONGPRESS_KEY_DOWN;
+        enum volume_longpress_action action = volume_longpress_handle(
+                &volume_longpress, global_settings.volume_longpress_skip,
+                volume_key, VOLUME_LONGPRESS_REPEAT);
+
+        if (action != VOLUME_LONGPRESS_PASSTHROUGH)
         {
-            button = keycode == KEYCODE_VOLUME_UP
-                    ? BUTTON_MEDIA_NEXT : BUTTON_MEDIA_PREV;
-            wait_rockbox_ready();
-            reset_poweroff_timer();
-            button_queue_post(button, 0);
-            volume_longpress_triggered = true;
+            button = action == VOLUME_LONGPRESS_NEXT ? BUTTON_MEDIA_NEXT
+                   : action == VOLUME_LONGPRESS_PREVIOUS ? BUTTON_MEDIA_PREV
+                   : BUTTON_NONE;
+            if (button != BUTTON_NONE)
+            {
+                wait_rockbox_ready();
+                reset_poweroff_timer();
+                button_queue_post(button, 0);
+            }
+            return true;
         }
-        return true;
     }
 
     /* Convert multimedia keys to custom buttons for repeat events */
