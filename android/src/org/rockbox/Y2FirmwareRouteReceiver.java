@@ -9,6 +9,7 @@ public class Y2FirmwareRouteReceiver extends BroadcastReceiver {
     public static final String ACTION_FIRMWARE_ROUTE = "org.rockbox.y2.FIRMWARE_ROUTE";
     public static final String EXTRA_ROUTE = "route";
     public static final String EXTRA_PHYSICAL_ROUTE = "physical_route";
+    public static final String EXTRA_BOOT_ID = "boot_id";
 
     @Override
     public void onReceive(Context context, Intent intent) {
@@ -26,16 +27,29 @@ public class Y2FirmwareRouteReceiver extends BroadcastReceiver {
 
         String route = intent.getStringExtra(EXTRA_ROUTE);
         String physicalRoute = intent.getStringExtra(EXTRA_PHYSICAL_ROUTE);
+        String intentBootId = intent.getStringExtra(EXTRA_BOOT_ID);
         String selectedByRamdisk = Y2FirmwareRouteProperty.read();
+        String selectedByRoot = Y2FirmwareRouteProperty.readEffectiveRoute();
+        String currentBootId = Y2BootState.currentBootId();
+        boolean directPhysicalRoute = selectedByRamdisk.length() > 0
+                && selectedByRamdisk.equals(physicalRoute);
+        boolean currentBootMappedRoute = currentBootId.length() > 0
+                && currentBootId.equals(intentBootId)
+                && route != null && route.equals(selectedByRoot);
         Y2Marker.write(context, "FirmwareRoute:received route=" + route
                 + " physicalRoute=" + physicalRoute
-                + " earlyInitRoute=" + selectedByRamdisk);
-        if (selectedByRamdisk.length() == 0
-                || !selectedByRamdisk.equals(physicalRoute)) {
+                + " earlyInitRoute=" + selectedByRamdisk
+                + " rootEffectiveRoute=" + selectedByRoot
+                + " intentBootId=" + intentBootId
+                + " currentBootId=" + currentBootId);
+        if (!directPhysicalRoute && !currentBootMappedRoute) {
             Y2Marker.write(context,
                     "FirmwareRoute:ignored physical route mismatch route=" + route
                     + " physicalRoute=" + physicalRoute
-                    + " earlyInitRoute=" + selectedByRamdisk);
+                    + " earlyInitRoute=" + selectedByRamdisk
+                    + " rootEffectiveRoute=" + selectedByRoot
+                    + " intentBootId=" + intentBootId
+                    + " currentBootId=" + currentBootId);
             return;
         }
         if (!Y2BootState.BOOT_ROCKBOX.equals(route)

@@ -5,19 +5,21 @@ import android.content.Context;
 import android.provider.Settings;
 
 /**
- * Keeps Stock's key-vibration switch independent from Rockbox intensity.
+ * Keeps Stock's key-vibration and key-sound switches independent from Rockbox.
  *
- * MediaTek InputReader reads HAPTIC_FEEDBACK_ENABLED before Rockbox receives
- * each wheel key. Rockbox must therefore suppress that global vendor path
- * while its activity is foreground. The Stock value and an active-suppression
- * journal live in SettingsProvider, not Activity memory, so a forced power-off
- * cannot lose the Stock choice. Write ordering makes every interruption safe:
- * save Stock, arm the journal, then suppress; restore Stock, verify, then
- * disarm the journal.
+ * MediaTek input policy reads the global haptic and sound-effect settings
+ * before Rockbox receives each wheel key. Rockbox must therefore suppress
+ * those vendor paths while its activity is foreground. The Stock values and
+ * an active-suppression journal live in SettingsProvider, not Activity memory,
+ * so a forced power-off cannot lose either Stock choice. Write ordering makes
+ * every interruption safe: save Stock, arm the journal, then suppress;
+ * restore Stock, verify, then disarm the journal.
  */
 public final class Y2WheelHapticIsolation {
     private static final String STOCK_VALUE_KEY =
             "y2_rockbox_saved_stock_haptic";
+    private static final String STOCK_SOUND_VALUE_KEY =
+            "y2_rockbox_saved_stock_sound_effects";
     private static final String SUPPRESSION_ACTIVE_KEY =
             "y2_rockbox_haptic_suppression_active";
 
@@ -28,29 +30,45 @@ public final class Y2WheelHapticIsolation {
             Context context, String reason) {
         ContentResolver resolver = context.getContentResolver();
         try {
-            int current = normalized(Settings.System.getInt(
+            int currentHaptic = normalized(Settings.System.getInt(
                     resolver, Settings.System.HAPTIC_FEEDBACK_ENABLED, 1));
-            int saved = Settings.System.getInt(
+            int currentSound = normalized(Settings.System.getInt(
+                    resolver, Settings.System.SOUND_EFFECTS_ENABLED, 1));
+            int savedHaptic = Settings.System.getInt(
                     resolver, STOCK_VALUE_KEY, -1);
-            boolean savedKnown = isBooleanValue(saved);
+            int savedSound = Settings.System.getInt(
+                    resolver, STOCK_SOUND_VALUE_KEY, -1);
             boolean activeBefore = Settings.System.getInt(
                     resolver, SUPPRESSION_ACTIVE_KEY, 0) == 1;
-            boolean recoveredJournal = activeBefore && savedKnown;
-            int stockValue = recoveredJournal ? saved : current;
+            boolean recoveredHaptic = activeBefore
+                    && isBooleanValue(savedHaptic);
+            boolean recoveredSound = activeBefore
+                    && isBooleanValue(savedSound);
+            int stockHaptic = recoveredHaptic ? savedHaptic : currentHaptic;
+            int stockSound = recoveredSound ? savedSound : currentSound;
 
-            boolean savedWrite = Settings.System.putInt(
-                    resolver, STOCK_VALUE_KEY, stockValue);
-            int savedObserved = Settings.System.getInt(
+            boolean savedHapticWrite = Settings.System.putInt(
+                    resolver, STOCK_VALUE_KEY, stockHaptic);
+            int savedHapticObserved = Settings.System.getInt(
                     resolver, STOCK_VALUE_KEY, -1);
-            if (!savedWrite || savedObserved != stockValue) {
+            boolean savedSoundWrite = Settings.System.putInt(
+                    resolver, STOCK_SOUND_VALUE_KEY, stockSound);
+            int savedSoundObserved = Settings.System.getInt(
+                    resolver, STOCK_SOUND_VALUE_KEY, -1);
+            if (!savedHapticWrite || savedHapticObserved != stockHaptic
+                    || !savedSoundWrite || savedSoundObserved != stockSound) {
                 Y2Marker.write(context,
                         "WheelIsolation:enter-rockbox save failed reason="
                         + sanitize(reason)
-                        + " current=" + current
-                        + " savedBefore=" + saved
+                        + " currentHaptic=" + currentHaptic
+                        + " currentSound=" + currentSound
+                        + " savedHapticBefore=" + savedHaptic
+                        + " savedSoundBefore=" + savedSound
                         + " activeBefore=" + activeBefore
-                        + " wrote=" + savedWrite
-                        + " observed=" + savedObserved);
+                        + " hapticWrote=" + savedHapticWrite
+                        + " hapticObserved=" + savedHapticObserved
+                        + " soundWrote=" + savedSoundWrite
+                        + " soundObserved=" + savedSoundObserved);
                 return false;
             }
 
@@ -62,17 +80,25 @@ public final class Y2WheelHapticIsolation {
                 Y2Marker.write(context,
                         "WheelIsolation:enter-rockbox arm failed reason="
                         + sanitize(reason)
-                        + " stock=" + stockValue
+                        + " stockHaptic=" + stockHaptic
+                        + " stockSound=" + stockSound
                         + " wrote=" + armedWrite
                         + " observed=" + armedObserved);
                 return false;
             }
 
-            boolean suppressWrite = Settings.System.putInt(
+            boolean suppressHapticWrite = Settings.System.putInt(
                     resolver, Settings.System.HAPTIC_FEEDBACK_ENABLED, 0);
-            int suppressObserved = Settings.System.getInt(
+            int suppressHapticObserved = Settings.System.getInt(
                     resolver, Settings.System.HAPTIC_FEEDBACK_ENABLED, -1);
-            boolean suppressed = suppressWrite && suppressObserved == 0;
+            boolean suppressSoundWrite = Settings.System.putInt(
+                    resolver, Settings.System.SOUND_EFFECTS_ENABLED, 0);
+            int suppressSoundObserved = Settings.System.getInt(
+                    resolver, Settings.System.SOUND_EFFECTS_ENABLED, -1);
+            boolean suppressed = suppressHapticWrite
+                    && suppressHapticObserved == 0
+                    && suppressSoundWrite
+                    && suppressSoundObserved == 0;
             if (!suppressed) {
                 /* Fail safe: do not leave an armed journal around unless the
                  * Stock value is actually restored and observed. */
@@ -80,13 +106,19 @@ public final class Y2WheelHapticIsolation {
             }
             Y2Marker.write(context,
                     "WheelIsolation:enter-rockbox reason=" + sanitize(reason)
-                    + " current=" + current
-                    + " savedBefore=" + saved
-                    + " stock=" + stockValue
+                    + " currentHaptic=" + currentHaptic
+                    + " currentSound=" + currentSound
+                    + " savedHapticBefore=" + savedHaptic
+                    + " savedSoundBefore=" + savedSound
+                    + " stockHaptic=" + stockHaptic
+                    + " stockSound=" + stockSound
                     + " activeBefore=" + activeBefore
-                    + " recoveredJournal=" + recoveredJournal
-                    + " suppressWrite=" + suppressWrite
-                    + " suppressObserved=" + suppressObserved
+                    + " recoveredHaptic=" + recoveredHaptic
+                    + " recoveredSound=" + recoveredSound
+                    + " suppressHapticWrite=" + suppressHapticWrite
+                    + " suppressHapticObserved=" + suppressHapticObserved
+                    + " suppressSoundWrite=" + suppressSoundWrite
+                    + " suppressSoundObserved=" + suppressSoundObserved
                     + " activeAfter=" + isSuppressionActive(resolver));
             return suppressed;
         } catch (Throwable t) {
@@ -116,19 +148,31 @@ public final class Y2WheelHapticIsolation {
                 return restored;
             }
 
-            int current = normalized(Settings.System.getInt(
+            int currentHaptic = normalized(Settings.System.getInt(
                     resolver, Settings.System.HAPTIC_FEEDBACK_ENABLED, 1));
-            boolean savedWrite = Settings.System.putInt(
-                    resolver, STOCK_VALUE_KEY, current);
-            int savedObserved = Settings.System.getInt(
+            int currentSound = normalized(Settings.System.getInt(
+                    resolver, Settings.System.SOUND_EFFECTS_ENABLED, 1));
+            boolean savedHapticWrite = Settings.System.putInt(
+                    resolver, STOCK_VALUE_KEY, currentHaptic);
+            int savedHapticObserved = Settings.System.getInt(
                     resolver, STOCK_VALUE_KEY, -1);
-            boolean captured = savedWrite && savedObserved == current;
+            boolean savedSoundWrite = Settings.System.putInt(
+                    resolver, STOCK_SOUND_VALUE_KEY, currentSound);
+            int savedSoundObserved = Settings.System.getInt(
+                    resolver, STOCK_SOUND_VALUE_KEY, -1);
+            boolean captured = savedHapticWrite
+                    && savedHapticObserved == currentHaptic
+                    && savedSoundWrite
+                    && savedSoundObserved == currentSound;
             Y2Marker.write(context,
                     "WheelIsolation:external-route captured route="
                     + sanitize(route)
-                    + " stock=" + current
-                    + " wrote=" + savedWrite
-                    + " observed=" + savedObserved
+                    + " stockHaptic=" + currentHaptic
+                    + " stockSound=" + currentSound
+                    + " hapticWrote=" + savedHapticWrite
+                    + " hapticObserved=" + savedHapticObserved
+                    + " soundWrote=" + savedSoundWrite
+                    + " soundObserved=" + savedSoundObserved
                     + " active=false");
             return captured;
         } catch (Throwable t) {
@@ -143,29 +187,52 @@ public final class Y2WheelHapticIsolation {
         ContentResolver resolver = context.getContentResolver();
         try {
             boolean activeBefore = isSuppressionActive(resolver);
-            int saved = Settings.System.getInt(resolver, STOCK_VALUE_KEY, -1);
+            int savedHaptic = Settings.System.getInt(
+                    resolver, STOCK_VALUE_KEY, -1);
+            int savedSound = Settings.System.getInt(
+                    resolver, STOCK_SOUND_VALUE_KEY, -1);
             if (!activeBefore) {
                 Y2Marker.write(context,
                         "WheelIsolation:restore not-needed reason="
                         + sanitize(reason)
-                        + " saved=" + saved
+                        + " savedHaptic=" + savedHaptic
+                        + " savedSound=" + savedSound
                         + " activeBefore=false");
                 return true;
             }
-            if (!isBooleanValue(saved)) {
+            if (!isBooleanValue(savedHaptic)) {
                 Y2Marker.write(context,
                         "WheelIsolation:restore blocked reason="
                         + sanitize(reason)
-                        + " saved=" + saved
+                        + " savedHaptic=" + savedHaptic
+                        + " savedSound=" + savedSound
                         + " activeBefore=true");
                 return false;
             }
 
-            boolean restoreWrite = Settings.System.putInt(
-                    resolver, Settings.System.HAPTIC_FEEDBACK_ENABLED, saved);
-            int restoreObserved = Settings.System.getInt(
+            /* Upgrade recovery: Wheel V3 could leave the haptic journal armed,
+             * but it never changed SOUND_EFFECTS_ENABLED. If the new sound
+             * snapshot is absent, its live value is therefore the Stock value. */
+            if (!isBooleanValue(savedSound)) {
+                savedSound = normalized(Settings.System.getInt(
+                        resolver, Settings.System.SOUND_EFFECTS_ENABLED, 1));
+                Settings.System.putInt(
+                        resolver, STOCK_SOUND_VALUE_KEY, savedSound);
+            }
+
+            boolean restoreHapticWrite = Settings.System.putInt(
+                    resolver, Settings.System.HAPTIC_FEEDBACK_ENABLED,
+                    savedHaptic);
+            int restoreHapticObserved = Settings.System.getInt(
                     resolver, Settings.System.HAPTIC_FEEDBACK_ENABLED, -1);
-            boolean restored = restoreWrite && restoreObserved == saved;
+            boolean restoreSoundWrite = Settings.System.putInt(
+                    resolver, Settings.System.SOUND_EFFECTS_ENABLED, savedSound);
+            int restoreSoundObserved = Settings.System.getInt(
+                    resolver, Settings.System.SOUND_EFFECTS_ENABLED, -1);
+            boolean restored = restoreHapticWrite
+                    && restoreHapticObserved == savedHaptic
+                    && restoreSoundWrite
+                    && restoreSoundObserved == savedSound;
             boolean disarmWrite = false;
             int disarmObserved = 1;
             if (restored) {
@@ -177,9 +244,12 @@ public final class Y2WheelHapticIsolation {
             boolean complete = restored && disarmWrite && disarmObserved == 0;
             Y2Marker.write(context,
                     "WheelIsolation:restore reason=" + sanitize(reason)
-                    + " requested=" + saved
-                    + " restoreWrite=" + restoreWrite
-                    + " restoreObserved=" + restoreObserved
+                    + " requestedHaptic=" + savedHaptic
+                    + " requestedSound=" + savedSound
+                    + " restoreHapticWrite=" + restoreHapticWrite
+                    + " restoreHapticObserved=" + restoreHapticObserved
+                    + " restoreSoundWrite=" + restoreSoundWrite
+                    + " restoreSoundObserved=" + restoreSoundObserved
                     + " disarmWrite=" + disarmWrite
                     + " disarmObserved=" + disarmObserved
                     + " activeAfter=" + isSuppressionActive(resolver)
