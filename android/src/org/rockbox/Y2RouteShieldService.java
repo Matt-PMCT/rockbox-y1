@@ -64,13 +64,25 @@ public class Y2RouteShieldService extends Service {
 
     private static final long POLL_MS = 100L;
     private static final long STORAGE_QUIET_MS = 300L;
-    private static final long FRAME_RETRY_MS = 6000L;
+    private static final long FRAME_READY_TIMEOUT_MS = 30000L;
     private static final long SHIELD_HIDE_DELAY_MS = 120L;
+    private static final long USB_ROOT_READY_FAIL_OPEN_MS = 3000L;
+    private static final long USB_STOCK_CLEANUP_FAIL_OPEN_MS = 6000L;
     private static final long STOCK_READY_STABLE_MS = 200L;
     private static final long STOCK_FAIL_OPEN_MS = 10000L;
     private static final long BOOT_FRAME_MS = 50L;
+    private static final int BOOT_FRAME_COUNT = 117;
+    private static final long SYSTEM_ANIMATION_FIRST_FRAME_MS = 5967L;
     private static final long NATIVE_EXIT_WINDOW_MS = 60000L;
     private static final int MAX_NATIVE_EXIT_RECOVERIES = 3;
+    private static final int Y2_FULLSCREEN_UI_FLAGS =
+            View.SYSTEM_UI_FLAG_LOW_PROFILE
+            | View.SYSTEM_UI_FLAG_FULLSCREEN
+            | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+            | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+            | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+            | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+            | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
 
     private static final int MODE_IDLE = 0;
     private static final int MODE_BOOT = 1;
@@ -87,7 +99,7 @@ public class Y2RouteShieldService extends Service {
     private View shield;
     private int mode = MODE_IDLE;
     private boolean launchRequested;
-    private boolean frameRetryIssued;
+    private boolean frameTimeoutLogged;
     private long lastStorageChangeMs;
     private long launchRequestedMs;
     private long stockForegroundSinceMs;
@@ -97,6 +109,12 @@ public class Y2RouteShieldService extends Service {
     private int bootFrameIndex;
     private String pendingBootShieldReason;
     private volatile boolean serviceDestroyed;
+    private boolean usbReturnFrameReady;
+    private boolean usbReturnRootReady;
+    private boolean usbStockCleanupStarted;
+    private boolean usbStockCleanupComplete;
+    private boolean usbReturnFinishScheduled;
+    private int usbReturnGeneration;
 
     private final Runnable coordinator = new Runnable() {
         @Override
@@ -147,8 +165,9 @@ public class Y2RouteShieldService extends Service {
         if (ACTION_BEGIN_BOOT.equals(action)) {
             mode = MODE_BOOT;
             launchRequested = false;
-            frameRetryIssued = false;
-            showShield("boot");
+            frameTimeoutLogged = false;
+            Y2Marker.write(this,
+                    "Y2RouteShieldService:native bootanimation owns cold-boot surface");
             scheduleNow();
             return START_STICKY;
         }
@@ -156,8 +175,9 @@ public class Y2RouteShieldService extends Service {
         if (ACTION_BEGIN_SETTINGS.equals(action)) {
             mode = MODE_SETTINGS;
             launchRequested = false;
-            frameRetryIssued = false;
-            showShield("settings");
+            frameTimeoutLogged = false;
+            Y2Marker.write(this,
+                    "Y2RouteShieldService:native bootanimation owns settings surface");
             scheduleNow();
             return START_STICKY;
         }
@@ -165,9 +185,10 @@ public class Y2RouteShieldService extends Service {
         if (ACTION_BEGIN_STOCK.equals(action)) {
             mode = MODE_STOCK;
             launchRequested = false;
-            frameRetryIssued = false;
+            frameTimeoutLogged = false;
             stockForegroundSinceMs = 0L;
-            showShield("stock");
+            Y2Marker.write(this,
+                    "Y2RouteShieldService:native bootanimation owns stock surface");
             scheduleNow();
             return START_STICKY;
         }
@@ -176,7 +197,7 @@ public class Y2RouteShieldService extends Service {
             handler.removeCallbacks(coordinator);
             mode = MODE_IDLE;
             launchRequested = false;
-            frameRetryIssued = false;
+            frameTimeoutLogged = false;
             hideShield("usb-systemui-owner");
             stopSelf();
             return START_NOT_STICKY;
@@ -189,13 +210,14 @@ public class Y2RouteShieldService extends Service {
                 hideShield("unarmed-usb-return");
                 mode = MODE_IDLE;
                 launchRequested = false;
-                frameRetryIssued = false;
+                frameTimeoutLogged = false;
                 stopSelf();
                 return START_NOT_STICKY;
             }
             mode = MODE_USB_RETURN;
             launchRequested = false;
-            frameRetryIssued = false;
+            frameTimeoutLogged = false;
+            beginUsbReturnPresentation();
             lastStorageChangeMs = SystemClock.elapsedRealtime();
             showShield("usb-return-begin");
             scheduleNow();
@@ -205,7 +227,8 @@ public class Y2RouteShieldService extends Service {
         if (ACTION_USB_DISCONNECT_RECOVERY.equals(action)) {
             mode = MODE_USB_RETURN;
             launchRequested = false;
-            frameRetryIssued = false;
+            frameTimeoutLogged = false;
+            beginUsbReturnPresentation();
             lastStorageChangeMs = SystemClock.elapsedRealtime();
             showShield("usb-disconnect-recovery");
             scheduleNow();
@@ -213,15 +236,23 @@ public class Y2RouteShieldService extends Service {
         }
 
         if (ACTION_STORAGE_CHANGED.equals(action)) {
-            if (!Y2BootState.isUsbReturnPending(this)) {
+            boolean ownedUsbReturn = mode == MODE_USB_RETURN
+                    && (launchRequested || shield != null);
+            if (!ownedUsbReturn && !Y2BootState.isUsbReturnPending(this)) {
                 Y2Marker.write(this,
                         "Y2RouteShieldService:ignore storage change without USB return");
                 hideShield("storage-change-without-return");
                 mode = MODE_IDLE;
                 launchRequested = false;
-                frameRetryIssued = false;
+                frameTimeoutLogged = false;
                 stopSelf();
                 return START_NOT_STICKY;
+            }
+            if (ownedUsbReturn) {
+                Y2Marker.write(this,
+                        "Y2RouteShieldService:retain owned USB return across"
+                        + " stale preference state"
+                        + " launchRequested=" + launchRequested);
             }
             mode = MODE_USB_RETURN;
             lastStorageChangeMs = SystemClock.elapsedRealtime();
@@ -246,13 +277,13 @@ public class Y2RouteShieldService extends Service {
                 hideShield("native-exit-budget-exhausted");
                 mode = MODE_IDLE;
                 launchRequested = false;
-                frameRetryIssued = false;
+                frameTimeoutLogged = false;
                 stopSelf();
                 return START_NOT_STICKY;
             }
             mode = MODE_NATIVE_EXIT;
             launchRequested = false;
-            frameRetryIssued = false;
+            frameTimeoutLogged = false;
             lastStorageChangeMs = now;
             showShield("native-exit-recovery");
             Y2Marker.write(this,
@@ -270,7 +301,30 @@ public class Y2RouteShieldService extends Service {
                             + " until Rockbox root menu is drawn");
                     return START_STICKY;
                 }
-                if (mode == MODE_USB_RETURN || mode == MODE_NATIVE_EXIT) {
+                if (mode == MODE_USB_RETURN) {
+                    Y2BootState.completeUsbStorageReturn(
+                            this, "route-shield-rockbox-frame-ready");
+                    usbReturnFrameReady = true;
+                    startUsbStockCleanup();
+                    final int generation = usbReturnGeneration;
+                    handler.postDelayed(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (generation != usbReturnGeneration
+                                    || mode != MODE_USB_RETURN
+                                    || usbReturnRootReady)
+                                return;
+                            usbReturnRootReady = true;
+                            Y2Marker.write(Y2RouteShieldService.this,
+                                    "Y2RouteShieldService:USB root readiness"
+                                    + " timed out; using bounded fail-open");
+                            maybeFinishUsbReturnPresentation();
+                        }
+                    }, USB_ROOT_READY_FAIL_OPEN_MS);
+                    maybeFinishUsbReturnPresentation();
+                    return START_STICKY;
+                }
+                if (mode == MODE_NATIVE_EXIT) {
                     Y2BootState.completeUsbStorageReturn(
                             this, "route-shield-rockbox-frame-ready");
                 }
@@ -281,7 +335,7 @@ public class Y2RouteShieldService extends Service {
                         hideShield("rockbox-first-frame");
                         mode = MODE_IDLE;
                         launchRequested = false;
-                        frameRetryIssued = false;
+                        frameTimeoutLogged = false;
                         stopSelf();
                     }
                 }, SHIELD_HIDE_DELAY_MS);
@@ -290,7 +344,7 @@ public class Y2RouteShieldService extends Service {
                         "Y2RouteShieldService:ignore frame without owned launch");
                 hideShield("frame-without-owned-launch");
                 mode = MODE_IDLE;
-                frameRetryIssued = false;
+                frameTimeoutLogged = false;
                 stopSelf();
             }
             return START_STICKY;
@@ -305,10 +359,16 @@ public class Y2RouteShieldService extends Service {
                         hideShield("rockbox-root-menu-ready");
                         mode = MODE_IDLE;
                         launchRequested = false;
-                        frameRetryIssued = false;
+                        frameTimeoutLogged = false;
                         stopSelf();
                     }
                 }, SHIELD_HIDE_DELAY_MS);
+            } else if (launchRequested && mode == MODE_USB_RETURN) {
+                usbReturnRootReady = true;
+                Y2Marker.write(this,
+                        "Y2RouteShieldService:USB root menu ready;"
+                        + " awaiting hidden Stock cleanup");
+                maybeFinishUsbReturnPresentation();
             } else {
                 Y2Marker.write(this,
                         "Y2RouteShieldService:ignore root readiness"
@@ -330,7 +390,7 @@ public class Y2RouteShieldService extends Service {
                         hideShield("rockbox-existing-activity-ready");
                         mode = MODE_IDLE;
                         launchRequested = false;
-                        frameRetryIssued = false;
+                        frameTimeoutLogged = false;
                         stopSelf();
                     }
                 }, SHIELD_HIDE_DELAY_MS);
@@ -353,7 +413,7 @@ public class Y2RouteShieldService extends Service {
                         hideShield("settings-first-window");
                         mode = MODE_IDLE;
                         launchRequested = false;
-                        frameRetryIssued = false;
+                        frameTimeoutLogged = false;
                         stopSelf();
                     }
                 }, SHIELD_HIDE_DELAY_MS);
@@ -368,6 +428,80 @@ public class Y2RouteShieldService extends Service {
         }
 
         return START_STICKY;
+    }
+
+    private void beginUsbReturnPresentation() {
+        usbReturnGeneration++;
+        usbReturnFrameReady = false;
+        usbReturnRootReady = false;
+        usbStockCleanupStarted = false;
+        usbStockCleanupComplete = false;
+        usbReturnFinishScheduled = false;
+    }
+
+    private void startUsbStockCleanup() {
+        if (usbStockCleanupStarted)
+            return;
+        usbStockCleanupStarted = true;
+        final int generation = usbReturnGeneration;
+        Y2Marker.write(this,
+                "Y2RouteShieldService:hidden Stock cleanup started"
+                + " before USB shield release");
+        Y2SystemControl.clearHiddenStockAfterRockboxUsbReturn(
+                this, "route-shield-usb-return", new Runnable() {
+                    @Override
+                    public void run() {
+                        handler.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                if (generation != usbReturnGeneration
+                                        || mode != MODE_USB_RETURN)
+                                    return;
+                                usbStockCleanupComplete = true;
+                                Y2Marker.write(Y2RouteShieldService.this,
+                                        "Y2RouteShieldService:hidden Stock"
+                                        + " cleanup confirmed before USB"
+                                        + " shield release");
+                                maybeFinishUsbReturnPresentation();
+                            }
+                        });
+                    }
+                });
+        handler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (generation != usbReturnGeneration
+                        || mode != MODE_USB_RETURN
+                        || usbStockCleanupComplete)
+                    return;
+                usbStockCleanupComplete = true;
+                Y2Marker.write(Y2RouteShieldService.this,
+                        "Y2RouteShieldService:hidden Stock cleanup"
+                        + " timed out; using bounded fail-open");
+                maybeFinishUsbReturnPresentation();
+            }
+        }, USB_STOCK_CLEANUP_FAIL_OPEN_MS);
+    }
+
+    private void maybeFinishUsbReturnPresentation() {
+        if (mode != MODE_USB_RETURN || usbReturnFinishScheduled
+                || !usbReturnFrameReady || !usbReturnRootReady
+                || !usbStockCleanupComplete)
+            return;
+        usbReturnFinishScheduled = true;
+        handler.removeCallbacks(coordinator);
+        handler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (mode != MODE_USB_RETURN)
+                    return;
+                hideShield("rockbox-root-and-stock-clean");
+                mode = MODE_IDLE;
+                launchRequested = false;
+                frameTimeoutLogged = false;
+                stopSelf();
+            }
+        }, SHIELD_HIDE_DELAY_MS);
     }
 
     private void coordinate() {
@@ -411,8 +545,7 @@ public class Y2RouteShieldService extends Service {
         }
 
         if (!launchRequested) {
-            if (mode == MODE_BOOT
-                    && !"1".equals(readProperty("sys.boot_completed"))) {
+            if (mode == MODE_BOOT && !storageReadyAndQuiet()) {
                 handler.postDelayed(coordinator, POLL_MS);
                 return;
             }
@@ -423,39 +556,26 @@ public class Y2RouteShieldService extends Service {
             }
             if (mode == MODE_SETTINGS) {
                 launchBootSettings("authenticated-route");
-                handler.postDelayed(coordinator, FRAME_RETRY_MS);
+                handler.postDelayed(coordinator, POLL_MS);
                 return;
             }
-            String reason = mode == MODE_BOOT ? "boot-complete"
+            String reason = mode == MODE_BOOT ? "boot-storage-ready"
                     : (mode == MODE_USB_RETURN ? "usb-storage-ready"
                             : "native-exit-storage-ready");
             launchRockbox(reason);
-            handler.postDelayed(coordinator, FRAME_RETRY_MS);
+            handler.postDelayed(coordinator, POLL_MS);
             return;
         }
 
-        if (SystemClock.elapsedRealtime() - launchRequestedMs >= FRAME_RETRY_MS) {
-            if (!frameRetryIssued) {
-                frameRetryIssued = true;
-                Y2Marker.write(this,
-                        "Y2RouteShieldService:readiness timeout, one bounded retry"
-                        + " mode=" + mode);
-                if (mode == MODE_SETTINGS)
-                    launchBootSettings("window-timeout-retry");
-                else
-                    launchRockbox("frame-timeout-retry");
-            } else {
-                Y2Marker.write(this,
-                        "Y2RouteShieldService:frame retry exhausted, fail-open hide");
-                hideShield("frame-timeout-fail-open");
-                mode = MODE_IDLE;
-                launchRequested = false;
-                frameRetryIssued = false;
-                stopSelf();
-                return;
-            }
+        if (!frameTimeoutLogged
+                && SystemClock.elapsedRealtime() - launchRequestedMs
+                        >= FRAME_READY_TIMEOUT_MS) {
+            frameTimeoutLogged = true;
+            Y2Marker.write(this,
+                    "Y2RouteShieldService:readiness still pending; preserving"
+                    + " single animation owner mode=" + mode);
         }
-        handler.postDelayed(coordinator, FRAME_RETRY_MS);
+        handler.postDelayed(coordinator, POLL_MS);
     }
 
     private boolean storageReadyAndQuiet() {
@@ -473,6 +593,17 @@ public class Y2RouteShieldService extends Service {
     }
 
     private void launchRockbox(String reason) {
+        if (!Y2RockboxLaunchAuthorization.arm(
+                this, "route-shield:" + reason)) {
+            Y2Marker.write(this,
+                    "Y2RouteShieldService:launch authorization failed"
+                    + " reason=" + reason);
+            hideShield("rockbox-authorization-failed");
+            mode = MODE_IDLE;
+            launchRequested = false;
+            stopSelf();
+            return;
+        }
         launchRequested = true;
         launchRequestedMs = SystemClock.elapsedRealtime();
         Y2BootState.prepareRockboxLaunch(this, "route-shield-" + reason);
@@ -537,8 +668,13 @@ public class Y2RouteShieldService extends Service {
             ImageView animation = new ImageView(this);
             animation.setBackgroundColor(Color.BLACK);
             animation.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            animation.setImageBitmap(bootFrames.get(0));
-            bootFrameIndex = 1;
+            long elapsed = SystemClock.elapsedRealtime();
+            long animationElapsed = Math.max(
+                    0L, elapsed - SYSTEM_ANIMATION_FIRST_FRAME_MS);
+            bootFrameIndex = (int) ((animationElapsed / BOOT_FRAME_MS)
+                    % bootFrames.size());
+            animation.setImageBitmap(bootFrames.get(bootFrameIndex));
+            bootFrameIndex = (bootFrameIndex + 1) % bootFrames.size();
             bootAnimationView = animation;
             shield = animation;
             addShieldWindow(reason);
@@ -562,9 +698,12 @@ public class Y2RouteShieldService extends Service {
                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                             | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
                             | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
-                            | WindowManager.LayoutParams.FLAG_FULLSCREEN,
+                            | WindowManager.LayoutParams.FLAG_FULLSCREEN
+                            | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
                     PixelFormat.OPAQUE);
             params.gravity = Gravity.LEFT | Gravity.TOP;
+            params.screenBrightness = 1.0f;
+            params.systemUiVisibility = Y2_FULLSCREEN_UI_FLAGS;
             params.setTitle("Y2 Rockbox route shield");
             windowManager.addView(shield, params);
             Y2Marker.write(this,
@@ -612,7 +751,7 @@ public class Y2RouteShieldService extends Service {
                     BitmapFactory.Options options = new BitmapFactory.Options();
                     options.inPreferredConfig = Bitmap.Config.RGB_565;
                     options.inDither = false;
-                    for (int index = 0; index < 39; index++) {
+                    for (int index = 0; index < BOOT_FRAME_COUNT; index++) {
                         String name = String.format(
                                 "part0/SPYCE_%05d.jpg", index);
                         ZipEntry entry = archive.getEntry(name);
@@ -631,9 +770,10 @@ public class Y2RouteShieldService extends Service {
                                     "Could not decode " + name);
                         decoded.add(frame);
                     }
-                    if (decoded.size() != 39)
+                    if (decoded.size() != BOOT_FRAME_COUNT)
                         throw new IllegalStateException(
-                                "Expected 39 boot frames, got " + decoded.size());
+                                "Expected " + BOOT_FRAME_COUNT
+                                + " boot frames, got " + decoded.size());
                     handler.post(new Runnable() {
                         @Override
                         public void run() {

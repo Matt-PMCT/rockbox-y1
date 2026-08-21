@@ -24,6 +24,8 @@ package org.rockbox.monitors;
 import org.rockbox.RockboxActivity;
 import org.rockbox.Y2BootState;
 import org.rockbox.Y2Marker;
+import android.app.ActivityManager;
+import android.content.ComponentName;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -31,6 +33,7 @@ import android.content.IntentFilter;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
+import java.util.List;
 
 public class BatteryMonitor extends BroadcastReceiver
 {
@@ -70,6 +73,13 @@ public class BatteryMonitor extends BroadcastReceiver
 
     private void scheduleY2UnplugReassert(int previousPlugType)
     {
+        if (isRockboxForeground()) {
+            Y2Marker.write(mContext,
+                    "BatteryMonitor:Y2 unplug reassert skipped"
+                    + " reason=rockbox-already-foreground"
+                    + " previousPlug=" + previousPlugType);
+            return;
+        }
         if (Y2BootState.isUsbStorageWindowActive(mContext)
                 || Y2BootState.isUsbReturnPending(mContext)) {
             Y2Marker.write(mContext,
@@ -97,6 +107,12 @@ public class BatteryMonitor extends BroadcastReceiver
 
     private void reassertRockboxAfterUnplug(long delayMs)
     {
+        if (isRockboxForeground()) {
+            Y2Marker.write(mContext,
+                    "BatteryMonitor:Y2 unplug reassert skipped"
+                    + " reason=rockbox-became-foreground delayMs=" + delayMs);
+            return;
+        }
         PowerManager power = (PowerManager)
                 mContext.getSystemService(Context.POWER_SERVICE);
         if (power == null || !power.isScreenOn()) {
@@ -116,6 +132,29 @@ public class BatteryMonitor extends BroadcastReceiver
         mContext.startActivity(launch);
         Y2Marker.write(mContext,
                 "BatteryMonitor:Y2 unplug reassert requested delayMs=" + delayMs);
+    }
+
+    private boolean isRockboxForeground()
+    {
+        try {
+            ActivityManager manager = (ActivityManager)
+                    mContext.getSystemService(Context.ACTIVITY_SERVICE);
+            if (manager == null)
+                return false;
+            List<ActivityManager.RunningTaskInfo> tasks =
+                    manager.getRunningTasks(1);
+            if (tasks == null || tasks.isEmpty())
+                return false;
+            ComponentName top = tasks.get(0).topActivity;
+            return top != null
+                    && "org.rockbox".equals(top.getPackageName())
+                    && RockboxActivity.class.getName().equals(
+                            top.getClassName());
+        } catch (Throwable t) {
+            Y2Marker.write(mContext,
+                    "BatteryMonitor:Y2 foreground check failed", t);
+            return false;
+        }
     }
 
     private void attach()

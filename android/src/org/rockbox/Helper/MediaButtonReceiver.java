@@ -87,13 +87,29 @@ public class MediaButtonReceiver
             if (Intent.ACTION_MEDIA_BUTTON.equals(intent.getAction()))
             {
                 KeyEvent key = (KeyEvent)intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT);
+                if (key == null) {
+                    Y2Marker.write(context,
+                            "BluetoothMedia:key event missing");
+                    return;
+                }
+                Y2Marker.write(context,
+                        "BluetoothMedia:key action=" + key.getAction()
+                        + " keyCode=" + key.getKeyCode()
+                        + " repeat=" + key.getRepeatCount());
                 if (key.getAction() == KeyEvent.ACTION_UP)
                 {   /* pass the pressed key to Rockbox, starting it if needed */
                     RockboxService s = RockboxService.getInstance();
                     if (s == null || !s.isRockboxRunning())
                         startService(context, intent);
-                    else if (RockboxFramebuffer.buttonHandler(key.getKeyCode(), false))
-                        abortBroadcast();
+                    else {
+                        boolean handled = RockboxFramebuffer.buttonHandler(
+                                key.getKeyCode(), false);
+                        Y2Marker.write(context,
+                                "BluetoothMedia:key-up handled=" + handled
+                                + " keyCode=" + key.getKeyCode());
+                        if (handled)
+                            abortBroadcast();
+                    }
                 }
                 else if (key.getAction() == KeyEvent.ACTION_DOWN && key.getRepeatCount() > 0)
                 {   /* handle repeat events */

@@ -43,6 +43,7 @@ import android.app.Activity;
 import android.app.AlarmManager;
 import android.app.AlertDialog;
 import android.app.Service;
+import android.content.Context;
 import android.content.DialogInterface;
 import android.content.ContentValues;
 import android.content.Intent;
@@ -961,14 +962,19 @@ public class RockboxService extends Service
      */
     public boolean launchBluetoothSettings()
     {
-        if (externalAppsManager == null) {
-            externalAppsManager = new ExternalAppsManager(this);
-        }
-
         Y2Marker.write(this,
                 "BluetoothSettings:request source=rockbox-settings-menu");
         try {
-            boolean launched = externalAppsManager.launchBluetoothSettings();
+            Activity activity = getActivity();
+            Context launchContext = activity == null ? this : activity;
+            Y2Marker.write(this,
+                    "BluetoothSettings:launch context="
+                    + (activity == null ? "service" : "activity"));
+            /* Do not reuse the service-context app manager here. Keeping the
+             * Settings activity in Rockbox's task gives Back a deterministic
+             * return target and avoids the V99 delayed NEW_TASK regression. */
+            boolean launched = new ExternalAppsManager(launchContext)
+                    .launchBluetoothSettings();
             Y2Marker.write(this,
                     "BluetoothSettings:result launched=" + launched);
             return launched;
@@ -1003,6 +1009,7 @@ public class RockboxService extends Service
     public void notifyRockboxRootReady()
     {
         try {
+            boolean releaseReadyPublished = publishBootAnimationRootReady();
             Vibrator vibrator = (Vibrator) getSystemService(VIBRATOR_SERVICE);
             if (vibrator != null)
                 vibrator.vibrate(45L);
@@ -1010,10 +1017,30 @@ public class RockboxService extends Service
             ready.setAction(Y2RouteShieldService.ACTION_ROOT_READY);
             startService(ready);
             Y2Marker.write(this,
-                    "RockboxService:root menu ready haptic and shield signal");
+                    "RockboxService:root menu ready haptic and native release marker"
+                    + " published=" + releaseReadyPublished);
         } catch (Throwable t) {
             Y2Marker.write(this,
                     "RockboxService:root menu readiness signal failed", t);
+        }
+    }
+
+    private boolean publishBootAnimationRootReady()
+    {
+        try {
+            ContentValues ready = new ContentValues();
+            ready.put(Y2BootRouteProvider.PROTOCOL_VERSION,
+                    Y2BootRouteProvider.EXPECTED_PROTOCOL_VERSION);
+            ready.put(Y2BootRouteProvider.BOOT_ID,
+                    Y2BootState.currentBootId());
+            ready.put(Y2BootRouteProvider.ROUTE, Y2BootState.BOOT_ROCKBOX);
+            ready.put(Y2BootRouteProvider.ROOT_READY, "1");
+            return getContentResolver().insert(
+                    Y2BootRouteProvider.ROOT_READY_URI, ready) != null;
+        } catch (Throwable t) {
+            Y2Marker.write(this,
+                    "RockboxService:native bootanimation release publish failed", t);
+            return false;
         }
     }
 

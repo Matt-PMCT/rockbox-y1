@@ -50,6 +50,7 @@ public class RockboxPCM extends AudioTrack
     private byte[] raw_data;
     private static volatile RockboxPCM currentInstance;
     private BroadcastReceiver routeReceiver;
+    private boolean lastA2dpConnected;
 
     private int refillmark;
     private int maxstreamvolume;
@@ -122,7 +123,10 @@ public class RockboxPCM extends AudioTrack
 
         IntentFilter filter = new IntentFilter();
         filter.addAction("android.bluetooth.a2dp.profile.action.CONNECTION_STATE_CHANGED");
+        filter.addAction("android.bluetooth.a2dp.action.CONNECTION_STATE_CHANGED");
+        filter.addAction("android.bluetooth.a2dp.action.SINK_STATE_CHANGED");
         filter.addAction(BluetoothAdapter.ACTION_CONNECTION_STATE_CHANGED);
+        filter.addAction(BluetoothAdapter.ACTION_STATE_CHANGED);
         filter.addAction(Intent.ACTION_HEADSET_PLUG);
         try
         {
@@ -146,6 +150,7 @@ public class RockboxPCM extends AudioTrack
             boolean a2dpConnected =
                     a2dpProfileState == BluetoothProfile.STATE_CONNECTED;
             boolean wasPlaying = getPlayState() == AudioTrack.PLAYSTATE_PLAYING;
+            boolean routeChanged = a2dpConnected != lastA2dpConnected;
 
             Y2Marker.write(rbservice, "BluetoothAudio:route before reason=" + reason
                     + " adapter=" + (adapter != null)
@@ -155,6 +160,8 @@ public class RockboxPCM extends AudioTrack
                     + " speaker=" + audiomanager.isSpeakerphoneOn()
                     + " mode=" + audiomanager.getMode()
                     + " playing=" + wasPlaying
+                    + " previousConnected=" + lastA2dpConnected
+                    + " routeChanged=" + routeChanged
                     + " trackState=" + getState());
 
             if (a2dpConnected)
@@ -179,6 +186,28 @@ public class RockboxPCM extends AudioTrack
                         "BluetoothAudio:route refresh applied reason=" + reason
                         + " focus=" + focus + " restarted=" + wasPlaying);
             }
+            else if (lastA2dpConnected || audiomanager.isBluetoothA2dpOn())
+            {
+                /* The Y2 vendor policy can leave the old A2DP output selected
+                 * after a disconnect. Explicitly release it, then restart an
+                 * active AudioTrack at the same PCM position so Android can
+                 * choose the connected wired output (or normal local output). */
+                audiomanager.setMode(AudioManager.MODE_NORMAL);
+                audiomanager.setBluetoothScoOn(false);
+                audiomanager.setBluetoothA2dpOn(false);
+                if (wasPlaying)
+                {
+                    super.pause();
+                    super.play();
+                    streamer.kick();
+                }
+                Y2Marker.write(rbservice,
+                        "BluetoothAudio:wired fallback applied reason=" + reason
+                        + " restarted=" + wasPlaying
+                        + " wired=" + audiomanager.isWiredHeadsetOn());
+            }
+
+            lastA2dpConnected = a2dpConnected;
 
             Y2Marker.write(rbservice, "BluetoothAudio:route after reason=" + reason
                     + " profileState=" + a2dpProfileState
@@ -186,6 +215,7 @@ public class RockboxPCM extends AudioTrack
                     + " wired=" + audiomanager.isWiredHeadsetOn()
                     + " speaker=" + audiomanager.isSpeakerphoneOn()
                     + " mode=" + audiomanager.getMode()
+                    + " connected=" + a2dpConnected
                     + " playState=" + getPlayState());
         }
         catch (Throwable t)

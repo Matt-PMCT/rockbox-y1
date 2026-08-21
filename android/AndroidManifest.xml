@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
 	package="org.rockbox"
-	android:versionCode="99"
-	android:versionName="1.0-v99"
+	android:versionCode="107"
+	android:versionName="1.0-beta2-07-bluetooth-v2"
 	android:installLocation="auto">
 	<application android:icon="@drawable/launcher" 
 		android:label="@string/app_name" 
@@ -11,6 +11,7 @@
 		<activity android:name=".RockboxActivity"
 			android:launchMode="singleTask"
 			android:label="@string/app_name"
+			android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen"
 			android:screenOrientation="landscape"
 			android:configChanges="orientation|keyboardHidden" >
 			<intent-filter>
@@ -178,4 +179,5 @@
 	<uses-permission android:name="android.permission.SET_TIME" />
 	<uses-permission android:name="android.permission.BLUETOOTH" />
 	<uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+	<uses-permission android:name="android.permission.WRITE_SETTINGS" />
 </manifest>
