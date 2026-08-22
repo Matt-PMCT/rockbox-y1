@@ -38,6 +38,7 @@ public class Y2FirmwareHomeActivity extends Activity {
     private String lastDispatchedRoute = "";
     private String physicalRoute = "";
     private String effectiveRoute = "";
+    private boolean currentBootRouteAuthenticated = false;
     private boolean preferredHomePinned = false;
 
     private final Runnable routePoll = new Runnable() {
@@ -106,16 +107,48 @@ public class Y2FirmwareHomeActivity extends Activity {
                 Y2FirmwareRouteReceiver.EXTRA_PHYSICAL_ROUTE);
         String intentEffective = launch == null ? "" : launch.getStringExtra(
                 Y2FirmwareRouteReceiver.EXTRA_ROUTE);
+        String intentBootId = launch == null ? "" : launch.getStringExtra(
+                Y2FirmwareRouteReceiver.EXTRA_BOOT_ID);
         if (intentPhysical == null)
             intentPhysical = "";
         if (intentEffective == null)
             intentEffective = "";
+        if (intentBootId == null)
+            intentBootId = "";
+
+        String rootEffectiveRoute = Y2FirmwareRouteProperty.readEffectiveRoute();
+        String currentBootId = Y2BootState.currentBootId();
 
         if (earlyInitRoute.length() > 0
                 && earlyInitRoute.equals(intentPhysical)
                 && isValidRoute(intentEffective)) {
             physicalRoute = intentPhysical;
             effectiveRoute = intentEffective;
+            currentBootRouteAuthenticated = true;
+            return;
+        }
+
+        /*
+         * Volume Up is reconstructed from LK's SW_REBOOT marker after the
+         * ordinary boot ramdisk has already published its immutable `stock`
+         * property. Authenticate that mapped path with two root-owned,
+         * per-boot values instead: the non-persistent effective-route property
+         * and the current Linux boot ID. This accepts the saved alternate
+         * player without turning exported HOME intents into route authority.
+         */
+        if (currentBootId.length() > 0
+                && currentBootId.equals(intentBootId)
+                && isValidRoute(intentEffective)
+                && intentEffective.equals(rootEffectiveRoute)) {
+            physicalRoute = intentPhysical;
+            effectiveRoute = intentEffective;
+            currentBootRouteAuthenticated = true;
+            Y2Marker.write(this, "FirmwareHome:authenticated mapped current-boot route"
+                    + " reason=" + reason
+                    + " physicalRoute=" + physicalRoute
+                    + " effectiveRoute=" + effectiveRoute
+                    + " earlyInitRoute=" + earlyInitRoute
+                    + " bootId=" + currentBootId);
             return;
         }
 
@@ -123,6 +156,7 @@ public class Y2FirmwareHomeActivity extends Activity {
         if (earlyInitRoute.length() > 0 && isValidRoute(currentRoute)) {
             physicalRoute = earlyInitRoute;
             effectiveRoute = currentRoute;
+            currentBootRouteAuthenticated = true;
             Y2Marker.write(this, "FirmwareHome:restored current-boot route"
                     + " reason=" + reason
                     + " physicalRoute=" + physicalRoute
@@ -132,11 +166,15 @@ public class Y2FirmwareHomeActivity extends Activity {
 
         physicalRoute = "";
         effectiveRoute = "";
+        currentBootRouteAuthenticated = false;
         Y2Marker.write(this, "FirmwareHome:hold unauthenticated HOME invocation"
                 + " reason=" + reason
                 + " earlyInitRoute=" + earlyInitRoute
                 + " intentPhysical=" + intentPhysical
                 + " intentEffective=" + intentEffective
+                + " rootEffectiveRoute=" + rootEffectiveRoute
+                + " intentBootId=" + intentBootId
+                + " currentBootId=" + currentBootId
                 + " currentRoute=" + currentRoute);
     }
 
@@ -203,13 +241,13 @@ public class Y2FirmwareHomeActivity extends Activity {
     }
 
     private void dispatchSelectedRoute() {
-        String selectedByRamdisk = Y2FirmwareRouteProperty.read();
         String route = effectiveRoute;
-        if (selectedByRamdisk.length() == 0
-                || !selectedByRamdisk.equals(physicalRoute)) {
-            Y2Marker.write(this, "FirmwareHome:hold invalid physical route"
+        if (!currentBootRouteAuthenticated) {
+            Y2Marker.write(this, "FirmwareHome:hold unauthenticated current-boot route"
                     + " physicalRoute=" + physicalRoute
-                    + " earlyInitRoute=" + selectedByRamdisk);
+                    + " earlyInitRoute=" + Y2FirmwareRouteProperty.read()
+                    + " rootEffectiveRoute="
+                    + Y2FirmwareRouteProperty.readEffectiveRoute());
             handler.postDelayed(routePoll, POLL_MS);
             return;
         }

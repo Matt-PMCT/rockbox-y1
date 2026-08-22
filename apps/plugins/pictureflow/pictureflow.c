@@ -264,6 +264,7 @@ typedef fb_data pix_t;
 #define MAXSLIDE_LEFT_R (PFREAL_HALF - DISPLAY_WIDTH * PFREAL_HALF)
 
 #define SLIDE_CACHE_SIZE 64 /* probably more than can be loaded */
+#define VISIBLE_CACHE_RADIUS 3
 
 #define MAX_SLIDES_COUNT 10
 
@@ -277,6 +278,7 @@ typedef fb_data pix_t;
 #define EMPTY_SLIDE CACHE_PREFIX "/emptyslide.pfraw"
 #define EMPTY_SLIDE_BMP PLUGIN_DEMOS_DIR "/pictureflow_emptyslide.bmp"
 #define SPLASH_BMP PLUGIN_DEMOS_DIR "/pictureflow_splash.bmp"
+#define CACHE_DIAGNOSTICS CACHE_PREFIX "/pictureflow-cache-v1.log"
 
 /* some magic numbers for cache_version. */
 #define CACHE_REBUILD   0
@@ -289,7 +291,8 @@ typedef fb_data pix_t;
 #define ERROR_USER_ABORT    -4
 
 /* current version for cover cache */
-#define CACHE_VERSION 5
+#define CACHE_VERSION 9
+#define PFRAW_MAGIC 0x39524650U /* "PFR9" on the little-endian Y2 */
 #define CONFIG_VERSION 1
 #define CONFIG_FILE "pictureflow.cfg"
 #define INDEX_HDR "PFID"
@@ -449,8 +452,40 @@ struct pf_scroll_line {
 };
 
 struct pfraw_header {
-    int32_t width;          /* bmap width in pixels */
-    int32_t height;         /* bmap height in pixels */
+    uint32_t magic;
+    uint32_t width;          /* bitmap width in pixels */
+    uint32_t height;         /* bitmap height in pixels */
+    uint32_t pixel_bytes;
+    uint32_t crc32;
+};
+
+enum pfraw_status {
+    PFRAW_OK = 0,
+    PFRAW_MISSING,
+    PFRAW_CORRUPT,
+    PFRAW_NO_MEMORY,
+};
+
+struct pictureflow_cache_stats {
+    unsigned int pfraw_reads;
+    unsigned int pfraw_missing;
+    unsigned int pfraw_corrupt;
+    unsigned int atomic_replace_fallbacks;
+    unsigned int empty_slide_decode_failures;
+    int empty_slide_decode_result;
+    int empty_slide_size_probe_result;
+    unsigned int empty_slide_resource_missing;
+    unsigned int empty_slide_generated_fallbacks;
+    unsigned int empty_slide_write_failures;
+    unsigned int empty_slide_memory_fallbacks;
+    unsigned int albumart_buffer_bytes;
+    unsigned int on_demand_covers;
+    unsigned int confirmed_missing_art;
+    unsigned int visible_preload_failures;
+    unsigned int render_misses;
+    unsigned int slide_buffer_bytes;
+    unsigned int slide_evictions;
+    unsigned int max_resident_slides;
 };
 
 enum show_album_name_values {
@@ -573,6 +608,7 @@ void reset_track_list(void);
 
 static bool thread_is_running;
 static bool wants_to_quit;
+static struct pictureflow_cache_stats cache_stats;
 
 /*
     Prevent picture loading thread from allocating
@@ -628,6 +664,7 @@ int load_surface(int);
 static void draw_progressbar(int step, int count, char *msg);
 static void draw_splashscreen(unsigned char * buf_tmp, size_t buf_tmp_size);
 static void free_all_slide_prio(int prio);
+static void update_resident_slide_highwater(void);
 
 static inline void buf_ctx_lock(void)
 {
@@ -700,7 +737,7 @@ static void config_set_defaults(struct pf_config_t *cfg)
 {
      cfg->slide_spacing = DISPLAY_WIDTH / 4;
      cfg->center_margin = (LCD_WIDTH - DISPLAY_WIDTH) / 12;
-     cfg->num_slides = 4;
+     cfg->num_slides = VISIBLE_CACHE_RADIUS;
      cfg->zoom = 100;
      cfg->show_fps = false;
      cfg->auto_wps = 0;
@@ -2226,9 +2263,15 @@ static bool save_pfraw(char* filename, struct bitmap *bm)
             || bm->width > DISPLAY_WIDTH || bm->height > DISPLAY_HEIGHT)
         return false;
 
+    pixel_bytes = sizeof(pix_t) * (size_t)bm->width * (size_t)bm->height;
+    if (pixel_bytes > UINT32_MAX)
+        return false;
+
+    bmph.magic = PFRAW_MAGIC;
     bmph.width = bm->width;
     bmph.height = bm->height;
-    pixel_bytes = sizeof(pix_t) * (size_t)bm->width * (size_t)bm->height;
+    bmph.pixel_bytes = pixel_bytes;
+    bmph.crc32 = rb->crc_32(bm->data, pixel_bytes, 0xffffffff);
     if (rb->snprintf(temporary, sizeof(temporary), "%s.tmp", filename)
             >= (int)sizeof(temporary))
         return false;
@@ -2247,8 +2290,15 @@ static bool save_pfraw(char* filename, struct bitmap *bm)
         return false;
     }
     if (rb->rename(temporary, filename) < 0) {
-        rb->remove(temporary);
-        return false;
+        /* Some Android/FAT storage paths refuse POSIX-style replacement of an
+         * existing destination. Keep the ordinary atomic rename first, then
+         * fall back to replacing only the derived cache file. */
+        if (!rb->file_exists(filename) || rb->remove(filename) < 0
+                || rb->rename(temporary, filename) < 0) {
+            rb->remove(temporary);
+            return false;
+        }
+        cache_stats.atomic_replace_fallbacks++;
     }
     return true;
 }
@@ -2286,7 +2336,8 @@ static bool incremental_albumart_cache(bool verbose)
     rb->snprintf(aa_cache.pfraw_file, sizeof(aa_cache.pfraw_file),
                  CACHE_PREFIX "/%x%x.pfraw", hash_album, hash_artist);
 
-    if(pf_cfg.update_albumart && rb->file_exists(aa_cache.pfraw_file)) {
+    if(pf_cfg.update_albumart && pf_cfg.cache_version == CACHE_VERSION
+            && rb->file_exists(aa_cache.pfraw_file)) {
         aa_cache.slides++;
         goto aa_success;
     }
@@ -2329,7 +2380,9 @@ aa_success:
     {
         configfile_save(CONFIG_FILE, config, CONFIG_NUM_ITEMS,
                             CONFIG_VERSION);
-        free_all_slide_prio(0);
+        /* Background completion used to discard every adjacent cover and
+         * briefly expose RAM misses. Preserve the complete visible window. */
+        free_all_slide_prio(pf_cfg.num_slides);
         if (pf_state == pf_idle)
             rb->queue_post(&thread_q, EV_WAKEUP, 0);
     }
@@ -2376,6 +2429,7 @@ static int create_empty_slide(bool force)
         return false;
 
     if ( force || ! rb->file_exists( EMPTY_SLIDE ) )  {
+        cache_stats.albumart_buffer_bytes = aa_cache.buf_sz;
         aa_cache.input_bmp.width = DISPLAY_WIDTH;
         aa_cache.input_bmp.height = DISPLAY_HEIGHT;
 #if LCD_DEPTH > 1
@@ -2383,14 +2437,42 @@ static int create_empty_slide(bool force)
 #endif
         aa_cache.input_bmp.data = (char*)aa_cache.buf;
 
+        struct bitmap size_probe = aa_cache.input_bmp;
+        cache_stats.empty_slide_resource_missing =
+                rb->file_exists(EMPTY_SLIDE_BMP) ? 0 : 1;
+        cache_stats.empty_slide_size_probe_result = scaled_read_bmp_file(
+                EMPTY_SLIDE_BMP, &size_probe, aa_cache.buf_sz,
+                format|FORMAT_RETURN_SIZE, &format_transposed);
+
         int result = scaled_read_bmp_file(EMPTY_SLIDE_BMP, &aa_cache.input_bmp,
                              aa_cache.buf_sz, format, &format_transposed);
+        cache_stats.empty_slide_decode_result = result;
         if (result <= 0 || aa_cache.input_bmp.width <= 0
-                || aa_cache.input_bmp.height <= 0)
-            return false;
+                || aa_cache.input_bmp.height <= 0) {
+            cache_stats.empty_slide_decode_failures++;
+            /* The Android resource archive can be current while an individual
+             * companion bitmap has disappeared from shared storage. Older
+             * PictureFlow builds ignored that decoder failure and serialized
+             * untouched dimensions plus uninitialised pixels, producing the
+             * corrupt-looking placeholder seen on the Y2. Use a deterministic
+             * blank native slide instead: PictureFlow can start, and missing or
+             * delayed cover art never exposes arbitrary cache memory. */
+            aa_cache.input_bmp.width = DISPLAY_WIDTH;
+            aa_cache.input_bmp.height = DISPLAY_HEIGHT;
+#if LCD_DEPTH > 1
+            aa_cache.input_bmp.format = FORMAT_NATIVE;
+#endif
+            aa_cache.input_bmp.data = (char*)aa_cache.buf;
+            rb->memset(aa_cache.input_bmp.data, 0,
+                    sizeof(pix_t) * DISPLAY_WIDTH * DISPLAY_HEIGHT);
+            cache_stats.empty_slide_generated_fallbacks++;
+        }
 
+        /* A writable derived cache is preferred, but the decoded RAM bitmap is
+         * still valid if persistence fails. load_empty_slide() will keep that
+         * clean image resident instead of aborting PictureFlow. */
         if (!save_pfraw(EMPTY_SLIDE, &aa_cache.input_bmp))
-            return false;
+            cache_stats.empty_slide_write_failures++;
     }
 
     return true;
@@ -2613,6 +2695,7 @@ static inline void free_slide(int i)
 {
     if (pf_sldcache.cache[i].hid != empty_slide_hid)
         rb->buflib_free(&buf_ctx, pf_sldcache.cache[i].hid);
+    cache_stats.slide_evictions++;
     pf_sldcache.cache[i].index = -1;
     lla_pop_item(&pf_sldcache.used, i);
     lla_insert_tail(&pf_sldcache.free, i);
@@ -2676,23 +2759,29 @@ static void free_all_slide_prio(int prio)
 /**
  Read the pfraw image given as filename and return the hid of the buffer
  */
-static int read_pfraw(char* filename, int prio)
+static int read_pfraw(char* filename, int prio, enum pfraw_status *status)
 {
     struct pfraw_header bmph;
+    if (status)
+        *status = PFRAW_MISSING;
+
     int fh = rb->open(filename, O_RDONLY);
     if( fh < 0 ) {
-        /* pf_cfg.cache_version = CACHE_UPDATE; -- don't invalidate on missing pfraw */
-        return empty_slide_hid;
+        cache_stats.pfraw_missing++;
+        return -1;
     }
     else if (rb->read(fh, &bmph, sizeof(bmph)) != (ssize_t)sizeof(bmph))
         goto corrupt;
 
-    if (bmph.width <= 0 || bmph.height <= 0
+    if (bmph.magic != PFRAW_MAGIC || bmph.width == 0 || bmph.height == 0
             || bmph.width > DISPLAY_WIDTH || bmph.height > DISPLAY_HEIGHT)
         goto corrupt;
 
     size_t pixel_bytes = sizeof(pix_t) * (size_t)bmph.width
             * (size_t)bmph.height;
+    if (bmph.pixel_bytes != pixel_bytes)
+        goto corrupt;
+
     off_t expected_size = (off_t)sizeof(bmph) + (off_t)pixel_bytes;
     if (rb->lseek(fh, 0, SEEK_END) != expected_size
             || rb->lseek(fh, sizeof(bmph), SEEK_SET) != (off_t)sizeof(bmph))
@@ -2707,6 +2796,8 @@ static int read_pfraw(char* filename, int prio)
 
     if (hid < 0) {
         rb->close( fh );
+        if (status)
+            *status = PFRAW_NO_MEMORY;
         return -1;
     }
 
@@ -2721,15 +2812,107 @@ static int read_pfraw(char* filename, int prio)
         rb->buflib_free(&buf_ctx, hid);
         goto corrupt;
     }
+    if (rb->crc_32(data, pixel_bytes, 0xffffffff) != bmph.crc32) {
+        rb->buflib_free(&buf_ctx, hid);
+        goto corrupt;
+    }
     rb->close( fh );
+    cache_stats.pfraw_reads++;
+    if (status)
+        *status = PFRAW_OK;
     return hid;
 
 corrupt:
     rb->close(fh);
     rb->remove(filename);
-    if (rb->strcmp(filename, EMPTY_SLIDE) == 0)
+    cache_stats.pfraw_corrupt++;
+    if (status)
+        *status = PFRAW_CORRUPT;
+    return -1;
+}
+
+/** Allocate a persistent slide directly from a decoded bitmap. */
+static int alloc_bitmap_slide(const struct bitmap *bm, int prio)
+{
+    size_t pixel_bytes = sizeof(pix_t) * (size_t)bm->width
+            * (size_t)bm->height;
+    size_t size = sizeof(struct dim) + pixel_bytes;
+    int hid;
+
+    do {
+        hid = rb->buflib_alloc(&buf_ctx, size);
+    } while (hid < 0 && free_slide_prio(prio));
+
+    if (hid < 0)
         return -1;
-    return empty_slide_hid;
+
+    struct dim *cached = rb->buflib_get_data(&buf_ctx, hid);
+    cached->width = bm->width;
+    cached->height = bm->height;
+    rb->memcpy(sizeof(struct dim) + (char *)cached, bm->data, pixel_bytes);
+    return hid;
+}
+
+/** Load, rebuild, or retain a clean in-memory missing-art slide. */
+static int load_empty_slide(void)
+{
+    int hid = read_pfraw(EMPTY_SLIDE, 0, NULL);
+    if (hid >= 0)
+        return hid;
+
+    if (!create_empty_slide(true))
+        return -1;
+
+    hid = read_pfraw(EMPTY_SLIDE, 0, NULL);
+    if (hid >= 0)
+        return hid;
+
+    hid = alloc_bitmap_slide(&aa_cache.input_bmp, 0);
+    if (hid >= 0)
+        cache_stats.empty_slide_memory_fallbacks++;
+    return hid;
+}
+
+/**
+ * Decode an album cover on demand when its derived PFRAW is absent or bad.
+ * A clean placeholder is returned only after the database lookup or decoder
+ * conclusively says that this album has no usable art.
+ */
+static int load_albumart_on_demand(const int slide_index, char *pfraw_file,
+                                   const int prio)
+{
+    unsigned int format = FORMAT_NATIVE;
+    if (pf_cfg.resize)
+        format |= FORMAT_RESIZE|FORMAT_KEEP_ASPECT;
+
+    if (!aa_cache.buf || tcs.valid)
+        return -1;
+
+    if (!get_albumart_for_index_from_db(slide_index, aa_cache.file,
+                                         sizeof(aa_cache.file))) {
+        cache_stats.confirmed_missing_art++;
+        return empty_slide_hid;
+    }
+
+    aa_cache.input_bmp.data = aa_cache.buf;
+    aa_cache.input_bmp.width = DISPLAY_WIDTH;
+    aa_cache.input_bmp.height = DISPLAY_HEIGHT;
+
+    int ret = read_image_file(aa_cache.file, &aa_cache.input_bmp,
+                              aa_cache.buf_sz, format, &format_transposed);
+    if (ret <= 0 || aa_cache.input_bmp.width <= 0
+            || aa_cache.input_bmp.height <= 0) {
+        cache_stats.confirmed_missing_art++;
+        return empty_slide_hid;
+    }
+
+    /* The RAM copy is authoritative for this frame. A failed disk write is
+     * retried on a later load and must never turn valid art into a placeholder. */
+    save_pfraw(pfraw_file, &aa_cache.input_bmp);
+    int hid = alloc_bitmap_slide(&aa_cache.input_bmp, prio);
+    if (hid >= 0)
+        cache_stats.on_demand_covers++;
+    return hid;
 }
 
 
@@ -2747,7 +2930,10 @@ static inline bool load_and_prepare_surface(const int slide_index,
     rb->snprintf(pfraw_file, sizeof(pfraw_file), CACHE_PREFIX "/%x%x.pfraw",
                  hash_album, hash_artist);
 
-    int hid = read_pfraw(pfraw_file, prio);
+    enum pfraw_status status;
+    int hid = read_pfraw(pfraw_file, prio, &status);
+    if (hid < 0 && status != PFRAW_NO_MEMORY)
+        hid = load_albumart_on_demand(slide_index, pfraw_file, prio);
     if (hid < 0)
         return false;
 
@@ -2944,19 +3130,73 @@ static inline struct dim *surface(const int slide_index)
             j++;
         } while (i != pf_sldcache.used && j < SLIDE_CACHE_SIZE);
     }
+    cache_stats.render_misses++;
     return NULL;
 }
 
-/* Keep every currently visible cover resident before presenting the next
- * carousel position. Disk-backed PFRAW reads are short and this prevents a
- * normal cache eviction from being rendered as the missing-art slide. */
-static void preload_visible_slides(void)
+static bool slide_is_resident(const int slide_index)
 {
-    int attempts = pf_cfg.num_slides * 2 + 1;
+    if (slide_index < 0 || slide_index >= number_of_slides)
+        return true;
+
+    int i = pf_sldcache.used;
+    int visited = 0;
+    if (i == -1)
+        return false;
+
+    do {
+        if (pf_sldcache.cache[i].index == slide_index)
+            return true;
+        i = pf_sldcache.cache[i].next;
+        visited++;
+    } while (i != pf_sldcache.used && visited < SLIDE_CACHE_SIZE);
+    return false;
+}
+
+static bool visible_slides_resident(void)
+{
+    int left = MAX(0, center_index - VISIBLE_CACHE_RADIUS);
+    int right = MIN(number_of_slides - 1,
+                    center_index + VISIBLE_CACHE_RADIUS);
+    for (int index = left; index <= right; index++)
+        if (!slide_is_resident(index))
+            return false;
+    return true;
+}
+
+/* Keep every visible cover resident before presenting the next carousel
+ * position. Verify the actual album indices rather than assuming a fixed
+ * number of loader attempts was sufficient. */
+static bool preload_visible_slides(void)
+{
+    int attempts = SLIDE_CACHE_SIZE * 2;
+    bool ready;
     buf_ctx_lock();
-    while (attempts-- > 0 && load_new_slide())
+    while (!(ready = visible_slides_resident()) && attempts-- > 0
+            && load_new_slide())
         rb->yield();
+    ready = visible_slides_resident();
+    update_resident_slide_highwater();
     buf_ctx_unlock();
+    if (!ready)
+        cache_stats.visible_preload_failures++;
+    return ready;
+}
+
+static void update_resident_slide_highwater(void)
+{
+    unsigned int resident = 0;
+    int i = pf_sldcache.used;
+
+    if (i != -1) {
+        do {
+            resident++;
+            i = pf_sldcache.cache[i].next;
+        } while (i != pf_sldcache.used && resident < SLIDE_CACHE_SIZE);
+    }
+
+    if (resident > cache_stats.max_resident_slides)
+        cache_stats.max_resident_slides = resident;
 }
 
 /**
@@ -3218,9 +3458,11 @@ static inline void set_current_slide(const int slide_index)
     int old_center_index = center_index;
     step = 0;
     center_index = fbound(0, slide_index, number_of_slides - 1);
+    /* Also preload when the initial/saved album is index zero. Waiting only
+     * for a changed centre could leave the initial visible window empty. */
+    preload_visible_slides();
     if (old_center_index != center_index)
     {
-        preload_visible_slides();
         rb->queue_remove_from_head(&thread_q, EV_WAKEUP);
         rb->queue_post(&thread_q, EV_WAKEUP, 0);
     }
@@ -3330,7 +3572,9 @@ static bool sort_albums(int new_sorting, bool from_settings)
 
     /* Empty cache and restart cover loading thread */
     rb->buflib_init(&buf_ctx, (void *)pf_idx.buf, pf_idx.buf_sz);
-    empty_slide_hid = read_pfraw(EMPTY_SLIDE, 0);
+    empty_slide_hid = load_empty_slide();
+    if (empty_slide_hid < 0)
+        return false;
     initialize_slide_cache();
     is_initial_slide = true;
     create_pf_thread();
@@ -3402,6 +3646,9 @@ static void show_next_slide(void)
 */
 static void render_all_slides(void)
 {
+    /* The loader thread owns the same buflib cache. Hold the mutex for the
+     * complete frame so no handle can be evicted while its pixels are read. */
+    buf_ctx_lock();
     mylcd_set_background(G_BRIGHT(0));
     /* TODO: Optimizes this by e.g. invalidating rects */
     mylcd_clear_display();
@@ -3449,6 +3696,7 @@ static void render_all_slides(void)
     if (step != 0 && pf_cfg.num_slides <= 2) /* fading out center slide */
         alpha = (step > 0) ? 256 - fade / 2 : 128 + fade / 2;
     render_slide(&center_slide, alpha);
+    buf_ctx_unlock();
 }
 
 
@@ -3493,6 +3741,7 @@ static void update_scroll_animation(void)
     if (center_index != index) {
         center_index = index;
         preload_visible_slides();
+        rb->queue_remove_from_head(&thread_q, EV_WAKEUP);
         rb->queue_post(&thread_q, EV_WAKEUP, 0);
         slide_frame = index << 16;
         center_slide.slide_index = center_index;
@@ -3558,6 +3807,61 @@ static void update_scroll_animation(void)
 /**
   Cleanup the plugin
 */
+static void write_cache_diagnostics(void)
+{
+    char report[768];
+    int length = rb->snprintf(report, sizeof(report),
+        "build=beta2-p11-pictureflow-v8\n"
+        "cache_version=%d\n"
+        "visible_cache_radius=%d\n"
+        "plugin_buffer_bytes=%u\n"
+        "pfraw_reads=%u\n"
+        "pfraw_missing=%u\n"
+        "pfraw_corrupt=%u\n"
+        "atomic_replace_fallbacks=%u\n"
+        "empty_slide_decode_failures=%u\n"
+        "empty_slide_decode_result=%d\n"
+        "empty_slide_size_probe_result=%d\n"
+        "empty_slide_resource_missing=%u\n"
+        "empty_slide_generated_fallbacks=%u\n"
+        "empty_slide_write_failures=%u\n"
+        "empty_slide_memory_fallbacks=%u\n"
+        "albumart_buffer_bytes=%u\n"
+        "on_demand_covers=%u\n"
+        "confirmed_missing_art=%u\n"
+        "visible_preload_failures=%u\n"
+        "render_misses=%u\n"
+        "slide_buffer_bytes=%u\n"
+        "slide_evictions=%u\n"
+        "max_resident_slides=%u\n",
+        CACHE_VERSION, VISIBLE_CACHE_RADIUS, PLUGIN_BUFFER_SIZE,
+        cache_stats.pfraw_reads, cache_stats.pfraw_missing,
+        cache_stats.pfraw_corrupt, cache_stats.atomic_replace_fallbacks,
+        cache_stats.empty_slide_decode_failures,
+        cache_stats.empty_slide_decode_result,
+        cache_stats.empty_slide_size_probe_result,
+        cache_stats.empty_slide_resource_missing,
+        cache_stats.empty_slide_generated_fallbacks,
+        cache_stats.empty_slide_write_failures,
+        cache_stats.empty_slide_memory_fallbacks,
+        cache_stats.albumart_buffer_bytes,
+        cache_stats.on_demand_covers,
+        cache_stats.confirmed_missing_art,
+        cache_stats.visible_preload_failures, cache_stats.render_misses,
+        cache_stats.slide_buffer_bytes, cache_stats.slide_evictions,
+        cache_stats.max_resident_slides);
+    if (length <= 0)
+        return;
+    if (length >= (int)sizeof(report))
+        length = sizeof(report) - 1;
+
+    int fd = rb->open(CACHE_DIAGNOSTICS, O_WRONLY|O_CREAT|O_TRUNC, 0666);
+    if (fd >= 0) {
+        rb->write(fd, report, length);
+        rb->close(fd);
+    }
+}
+
 static void cleanup(void)
 {
     wants_to_quit = true;
@@ -3568,6 +3872,7 @@ static void cleanup(void)
     rb->cpu_boost(false);
 #endif
     end_pf_thread();
+    write_cache_diagnostics();
 
     /* Turn on backlight timeout (revert to settings) */
     backlight_use_settings();
@@ -3643,7 +3948,8 @@ static int display_settings_menu(void)
             case 4:
                 old_val = pf_cfg.num_slides;
                 rb->set_int(rb->str(LANG_NUMBER_OF_SLIDES), "", 1,
-                        &pf_cfg.num_slides, NULL, 1, 1, MAX_SLIDES_COUNT, NULL );
+                        &pf_cfg.num_slides, NULL, 1, 1,
+                        VISIBLE_CACHE_RADIUS, NULL );
                 adjust_album_display_for_setting(old_val, pf_cfg.num_slides);
                 break;
             case 5:
@@ -4548,9 +4854,14 @@ static bool init(void)
 
     /* must appear before config load */
     rb->memset(&aa_cache, 0, sizeof(struct albumart_t));
+    rb->memset(&cache_stats, 0, sizeof(cache_stats));
 
     config_set_defaults(&pf_cfg); /* must appear before configfile_save */
     configfile_load(CONFIG_FILE, config, CONFIG_NUM_ITEMS, CONFIG_VERSION);
+    /* Y2 presents exactly three neighbouring albums on each side. Keeping
+     * display depth and the protected cache window identical ensures that no
+     * rendered cover can fall outside the preloaded seven-slide window. */
+    pf_cfg.num_slides = VISIBLE_CACHE_RADIUS;
 
     if(pf_cfg.backlight_mode == 0)
         backlight_ignore_timeout(); /* restore in cleanup */
@@ -4642,6 +4953,7 @@ static bool init(void)
 
     pf_idx.buf += aa_bufsz;
     pf_idx.buf_sz -= aa_bufsz;
+    cache_stats.slide_buffer_bytes = pf_idx.buf_sz;
 
     rb->buflib_init(&buf_ctx, (void *)pf_idx.buf, pf_idx.buf_sz);
     initialize_slide_cache();
@@ -4665,7 +4977,8 @@ static bool init(void)
     if (pf_cfg.cache_version != CACHE_VERSION)
         config_save(CACHE_VERSION, pf_cfg.update_albumart);
 
-    if ((empty_slide_hid = read_pfraw(EMPTY_SLIDE, 0)) < 0)
+    empty_slide_hid = load_empty_slide();
+    if (empty_slide_hid < 0)
     {
         error_wait("Unable to load empty slide image");
         return false;
