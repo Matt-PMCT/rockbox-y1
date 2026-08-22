@@ -264,6 +264,7 @@ typedef fb_data pix_t;
 #define MAXSLIDE_LEFT_R (PFREAL_HALF - DISPLAY_WIDTH * PFREAL_HALF)
 
 #define SLIDE_CACHE_SIZE 64 /* probably more than can be loaded */
+#define VISIBLE_CACHE_RADIUS 3
 
 #define MAX_SLIDES_COUNT 10
 
@@ -290,8 +291,8 @@ typedef fb_data pix_t;
 #define ERROR_USER_ABORT    -4
 
 /* current version for cover cache */
-#define CACHE_VERSION 7
-#define PFRAW_MAGIC 0x37524650U /* "PFR7" on the little-endian Y2 */
+#define CACHE_VERSION 8
+#define PFRAW_MAGIC 0x38524650U /* "PFR8" on the little-endian Y2 */
 #define CONFIG_VERSION 1
 #define CONFIG_FILE "pictureflow.cfg"
 #define INDEX_HDR "PFID"
@@ -482,6 +483,9 @@ struct pictureflow_cache_stats {
     unsigned int confirmed_missing_art;
     unsigned int visible_preload_failures;
     unsigned int render_misses;
+    unsigned int slide_buffer_bytes;
+    unsigned int slide_evictions;
+    unsigned int max_resident_slides;
 };
 
 enum show_album_name_values {
@@ -660,6 +664,7 @@ int load_surface(int);
 static void draw_progressbar(int step, int count, char *msg);
 static void draw_splashscreen(unsigned char * buf_tmp, size_t buf_tmp_size);
 static void free_all_slide_prio(int prio);
+static void update_resident_slide_highwater(void);
 
 static inline void buf_ctx_lock(void)
 {
@@ -732,7 +737,7 @@ static void config_set_defaults(struct pf_config_t *cfg)
 {
      cfg->slide_spacing = DISPLAY_WIDTH / 4;
      cfg->center_margin = (LCD_WIDTH - DISPLAY_WIDTH) / 12;
-     cfg->num_slides = 4;
+     cfg->num_slides = VISIBLE_CACHE_RADIUS;
      cfg->zoom = 100;
      cfg->show_fps = false;
      cfg->auto_wps = 0;
@@ -2690,6 +2695,7 @@ static inline void free_slide(int i)
 {
     if (pf_sldcache.cache[i].hid != empty_slide_hid)
         rb->buflib_free(&buf_ctx, pf_sldcache.cache[i].hid);
+    cache_stats.slide_evictions++;
     pf_sldcache.cache[i].index = -1;
     lla_pop_item(&pf_sldcache.used, i);
     lla_insert_tail(&pf_sldcache.free, i);
@@ -3149,9 +3155,9 @@ static bool slide_is_resident(const int slide_index)
 
 static bool visible_slides_resident(void)
 {
-    int left = MAX(0, center_index - pf_cfg.num_slides);
+    int left = MAX(0, center_index - VISIBLE_CACHE_RADIUS);
     int right = MIN(number_of_slides - 1,
-                    center_index + pf_cfg.num_slides);
+                    center_index + VISIBLE_CACHE_RADIUS);
     for (int index = left; index <= right; index++)
         if (!slide_is_resident(index))
             return false;
@@ -3170,10 +3176,27 @@ static bool preload_visible_slides(void)
             && load_new_slide())
         rb->yield();
     ready = visible_slides_resident();
+    update_resident_slide_highwater();
     buf_ctx_unlock();
     if (!ready)
         cache_stats.visible_preload_failures++;
     return ready;
+}
+
+static void update_resident_slide_highwater(void)
+{
+    unsigned int resident = 0;
+    int i = pf_sldcache.used;
+
+    if (i != -1) {
+        do {
+            resident++;
+            i = pf_sldcache.cache[i].next;
+        } while (i != pf_sldcache.used && resident < SLIDE_CACHE_SIZE);
+    }
+
+    if (resident > cache_stats.max_resident_slides)
+        cache_stats.max_resident_slides = resident;
 }
 
 /**
@@ -3786,10 +3809,12 @@ static void update_scroll_animation(void)
 */
 static void write_cache_diagnostics(void)
 {
-    char report[640];
+    char report[768];
     int length = rb->snprintf(report, sizeof(report),
-        "build=beta2-p11-pictureflow-v6\n"
+        "build=beta2-p11-pictureflow-v7\n"
         "cache_version=%d\n"
+        "visible_cache_radius=%d\n"
+        "plugin_buffer_bytes=%u\n"
         "pfraw_reads=%u\n"
         "pfraw_missing=%u\n"
         "pfraw_corrupt=%u\n"
@@ -3805,8 +3830,12 @@ static void write_cache_diagnostics(void)
         "on_demand_covers=%u\n"
         "confirmed_missing_art=%u\n"
         "visible_preload_failures=%u\n"
-        "render_misses=%u\n",
-        CACHE_VERSION, cache_stats.pfraw_reads, cache_stats.pfraw_missing,
+        "render_misses=%u\n"
+        "slide_buffer_bytes=%u\n"
+        "slide_evictions=%u\n"
+        "max_resident_slides=%u\n",
+        CACHE_VERSION, VISIBLE_CACHE_RADIUS, PLUGIN_BUFFER_SIZE,
+        cache_stats.pfraw_reads, cache_stats.pfraw_missing,
         cache_stats.pfraw_corrupt, cache_stats.atomic_replace_fallbacks,
         cache_stats.empty_slide_decode_failures,
         cache_stats.empty_slide_decode_result,
@@ -3818,7 +3847,9 @@ static void write_cache_diagnostics(void)
         cache_stats.albumart_buffer_bytes,
         cache_stats.on_demand_covers,
         cache_stats.confirmed_missing_art,
-        cache_stats.visible_preload_failures, cache_stats.render_misses);
+        cache_stats.visible_preload_failures, cache_stats.render_misses,
+        cache_stats.slide_buffer_bytes, cache_stats.slide_evictions,
+        cache_stats.max_resident_slides);
     if (length <= 0)
         return;
     if (length >= (int)sizeof(report))
@@ -3917,7 +3948,8 @@ static int display_settings_menu(void)
             case 4:
                 old_val = pf_cfg.num_slides;
                 rb->set_int(rb->str(LANG_NUMBER_OF_SLIDES), "", 1,
-                        &pf_cfg.num_slides, NULL, 1, 1, MAX_SLIDES_COUNT, NULL );
+                        &pf_cfg.num_slides, NULL, 1, 1,
+                        VISIBLE_CACHE_RADIUS, NULL );
                 adjust_album_display_for_setting(old_val, pf_cfg.num_slides);
                 break;
             case 5:
@@ -4826,6 +4858,10 @@ static bool init(void)
 
     config_set_defaults(&pf_cfg); /* must appear before configfile_save */
     configfile_load(CONFIG_FILE, config, CONFIG_NUM_ITEMS, CONFIG_VERSION);
+    /* Y2 presents exactly three neighbouring albums on each side. Keeping
+     * display depth and the protected cache window identical ensures that no
+     * rendered cover can fall outside the preloaded seven-slide window. */
+    pf_cfg.num_slides = VISIBLE_CACHE_RADIUS;
 
     if(pf_cfg.backlight_mode == 0)
         backlight_ignore_timeout(); /* restore in cleanup */
@@ -4917,6 +4953,7 @@ static bool init(void)
 
     pf_idx.buf += aa_bufsz;
     pf_idx.buf_sz -= aa_bufsz;
+    cache_stats.slide_buffer_bytes = pf_idx.buf_sz;
 
     rb->buflib_init(&buf_ctx, (void *)pf_idx.buf, pf_idx.buf_sz);
     initialize_slide_cache();
