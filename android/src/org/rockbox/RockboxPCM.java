@@ -59,11 +59,11 @@ public class RockboxPCM extends AudioTrack
     private int maxstreamvolume;
     private int setstreamvolume = -1;
     private int lastObservedStreamVolume = -1;
-    private static final String ACTION_SLEEP_VOLUME_HOLD =
+    static final String ACTION_SLEEP_VOLUME_HOLD =
             "org.rockbox.action.Y2_SLEEP_VOLUME_HOLD";
     private static final String EXTRA_BOOT_ID = "boot_id";
     private static final String EXTRA_KEYCODE = "keycode";
-    private static final long SLEEP_HOLD_SIGNAL_WINDOW_MS = 2000L;
+    private static final long SLEEP_HOLD_SIGNAL_WINDOW_MS = 5000L;
     private int sleepPendingBaseVolume = -1;
     private int sleepPendingVolume = -1;
     private int sleepPendingKeyCode = KeyEvent.KEYCODE_UNKNOWN;
@@ -381,6 +381,7 @@ public class RockboxPCM extends AudioTrack
                     rbservice.getSystemService(Context.POWER_SERVICE);
             return power != null && !power.isScreenOn()
                     && rbservice.isRockboxRunning()
+                    && getPlayState() == AudioTrack.PLAYSTATE_PLAYING
                     && Y2BootState.isCurrentFirmwareRoute(
                             rbservice, Y2BootState.BOOT_ROCKBOX)
                     && RockboxFramebuffer.isVolumeLongPressSkipEnabled();
@@ -413,20 +414,39 @@ public class RockboxPCM extends AudioTrack
                 + " volume=" + sleepPendingVolume);
     }
 
-    private void handleSleepVolumeHoldSignal(Intent intent)
+    static boolean receiveSleepVolumeHoldSignal(Context context, Intent intent)
+    {
+        RockboxPCM pcm = currentInstance;
+        if (pcm == null)
+        {
+            Y2Marker.write(context,
+                    "SleepVolumeLongPress:explicit receiver rejected pcm=null");
+            return false;
+        }
+        return pcm.handleSleepVolumeHoldSignal(intent);
+    }
+
+    private boolean handleSleepVolumeHoldSignal(Intent intent)
     {
         String bootId = intent.getStringExtra(EXTRA_BOOT_ID);
         int keyCode = intent.getIntExtra(
                 EXTRA_KEYCODE, KeyEvent.KEYCODE_UNKNOWN);
         long ageMs = SystemClock.uptimeMillis() - sleepPendingAtMs;
+        int currentVolume = audiomanager.getStreamVolume(streamtype);
+        boolean matchingPending = keyCode == sleepPendingKeyCode
+                && sleepPendingBaseVolume >= 0
+                && sleepPendingBaseVolume <= maxstreamvolume
+                && ageMs >= 0L && ageMs <= SLEEP_HOLD_SIGNAL_WINDOW_MS;
+        boolean boundaryHold = sleepPendingBaseVolume < 0
+                && ((keyCode == KeyEvent.KEYCODE_VOLUME_UP
+                            && currentVolume == maxstreamvolume)
+                        || (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
+                            && currentVolume == 0));
         boolean accepted = bootId != null
                 && bootId.equals(Y2BootState.currentBootId())
                 && (keyCode == KeyEvent.KEYCODE_VOLUME_UP
                         || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)
-                && keyCode == sleepPendingKeyCode
-                && sleepPendingBaseVolume >= 0
-                && sleepPendingBaseVolume <= maxstreamvolume
-                && ageMs >= 0L && ageMs <= SLEEP_HOLD_SIGNAL_WINDOW_MS
+                && (matchingPending || boundaryHold)
                 && isSleepVolumeHoldEligible();
         if (!accepted)
         {
@@ -434,26 +454,34 @@ public class RockboxPCM extends AudioTrack
                     "SleepVolumeLongPress:signal rejected keyCode=" + keyCode
                     + " ageMs=" + ageMs
                     + " pendingKeyCode=" + sleepPendingKeyCode
-                    + " pendingBase=" + sleepPendingBaseVolume);
+                    + " pendingBase=" + sleepPendingBaseVolume
+                    + " currentVolume=" + currentVolume
+                    + " boundaryHold=" + boundaryHold);
             clearSleepPendingVolume();
-            return;
+            return false;
         }
 
-        int baseVolume = sleepPendingBaseVolume;
+        int baseVolume = matchingPending
+                ? sleepPendingBaseVolume : currentVolume;
         int transientVolume = sleepPendingVolume;
-        setstreamvolume = baseVolume;
-        lastObservedStreamVolume = baseVolume;
-        audiomanager.setStreamVolume(streamtype, baseVolume, 0);
-        postVolume(baseVolume);
+        if (matchingPending)
+        {
+            setstreamvolume = baseVolume;
+            lastObservedStreamVolume = baseVolume;
+            audiomanager.setStreamVolume(streamtype, baseVolume, 0);
+            postVolume(baseVolume);
+        }
         boolean dispatched =
                 RockboxFramebuffer.dispatchSleepVolumeLongPress(keyCode);
         Y2Marker.write(rbservice,
-                "SleepVolumeLongPress:raw-hold dispatch keyCode=" + keyCode
+                "SleepVolumeLongPress:explicit raw-hold dispatch keyCode=" + keyCode
                 + " dispatched=" + dispatched
                 + " ageMs=" + ageMs
                 + " volume=" + transientVolume
-                + " restored=" + baseVolume);
+                + " restored=" + baseVolume
+                + " boundaryHold=" + boundaryHold);
         clearSleepPendingVolume();
+        return dispatched;
     }
 
     private void clearSleepPendingVolume()

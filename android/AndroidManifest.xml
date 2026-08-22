@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
 	package="org.rockbox"
-	android:versionCode="117"
-	android:versionName="1.0-beta2-p12-volume-longpress-v4"
+	android:versionCode="118"
+	android:versionName="1.0-beta2-p12-volume-longpress-v5"
 	android:installLocation="auto">
 	<application android:icon="@drawable/launcher" 
 		android:label="@string/app_name" 
@@ -122,6 +122,14 @@
 			</intent-filter>
 		</receiver>
 
+		<receiver android:name=".Y2SleepVolumeHoldReceiver"
+			android:enabled="true"
+			android:exported="true">
+			<intent-filter>
+				<action android:name="org.rockbox.action.Y2_SLEEP_VOLUME_HOLD" />
+			</intent-filter>
+		</receiver>
+
     <!-- Widgets -->
     <receiver android:name=".widgets.RockboxWidgetProvider4x1"
               android:label="@string/appwidget_label_4x1">
@@ -180,4 +188,5 @@
 	<uses-permission android:name="android.permission.BLUETOOTH" />
 	<uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
 	<uses-permission android:name="android.permission.WRITE_SETTINGS" />
+	<uses-permission android:name="android.permission.WAKE_LOCK" />
 </manifest>
