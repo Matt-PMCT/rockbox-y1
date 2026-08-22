@@ -3759,7 +3759,7 @@ static void write_cache_diagnostics(void)
 {
     char report[640];
     int length = rb->snprintf(report, sizeof(report),
-        "build=beta2-p11-pictureflow-v4\n"
+        "build=beta2-p11-pictureflow-v5\n"
         "cache_version=%d\n"
         "pfraw_reads=%u\n"
         "pfraw_missing=%u\n"

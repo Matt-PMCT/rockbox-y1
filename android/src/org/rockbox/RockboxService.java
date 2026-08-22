@@ -67,7 +67,7 @@ import android.util.Log;
 public class RockboxService extends Service
 {
     private static final String Y2_CONFIG_VERSION = "27";
-    private static final String Y2_RESOURCE_VERSION = "25";
+    private static final String Y2_RESOURCE_VERSION = "26";
     private static final String Y2_RESOURCE_MARKER = "y2_resource_version.txt";
     private static final String[] Y2_REQUIRED_RESOURCE_FILES = {
         "themes/iClassic-MOD.cfg",
@@ -272,7 +272,7 @@ public class RockboxService extends Service
                     System.loadLibrary("rockbox");
                     Y2Marker.write(RockboxService.this,
                             "RockboxService:System.loadLibrary rockbox success"
-                            + " build=99 versionCode=99");
+                            + " build=beta2-p11-pictureflow-v5 versionCode=110");
                     putResult(RESULT_LIB_LOADED, bdata);
                     Y2Marker.write(RockboxService.this,
                             "RockboxService:RESULT_LIB_LOADED sent");
@@ -1202,7 +1202,7 @@ public class RockboxService extends Service
 
     public void reportNativeCoreReady() {
         Y2Marker.write(this,
-                "NativeCore:ready build=99 versionCode=99");
+                "NativeCore:ready build=beta2-p11-pictureflow-v5 versionCode=110");
     }
 
     private void copyViewersFolder(String sourceDir, String destDir) {
