@@ -291,8 +291,8 @@ typedef fb_data pix_t;
 #define ERROR_USER_ABORT    -4
 
 /* current version for cover cache */
-#define CACHE_VERSION 8
-#define PFRAW_MAGIC 0x38524650U /* "PFR8" on the little-endian Y2 */
+#define CACHE_VERSION 9
+#define PFRAW_MAGIC 0x39524650U /* "PFR9" on the little-endian Y2 */
 #define CONFIG_VERSION 1
 #define CONFIG_FILE "pictureflow.cfg"
 #define INDEX_HDR "PFID"
@@ -3811,7 +3811,7 @@ static void write_cache_diagnostics(void)
 {
     char report[768];
     int length = rb->snprintf(report, sizeof(report),
-        "build=beta2-p11-pictureflow-v7\n"
+        "build=beta2-p11-pictureflow-v8\n"
         "cache_version=%d\n"
         "visible_cache_radius=%d\n"
         "plugin_buffer_bytes=%u\n"
