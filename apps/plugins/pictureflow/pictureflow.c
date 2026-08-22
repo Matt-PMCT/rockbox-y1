@@ -469,6 +469,10 @@ struct pictureflow_cache_stats {
     unsigned int pfraw_reads;
     unsigned int pfraw_missing;
     unsigned int pfraw_corrupt;
+    unsigned int atomic_replace_fallbacks;
+    unsigned int empty_slide_decode_failures;
+    unsigned int empty_slide_write_failures;
+    unsigned int empty_slide_memory_fallbacks;
     unsigned int on_demand_covers;
     unsigned int confirmed_missing_art;
     unsigned int visible_preload_failures;
@@ -2276,8 +2280,15 @@ static bool save_pfraw(char* filename, struct bitmap *bm)
         return false;
     }
     if (rb->rename(temporary, filename) < 0) {
-        rb->remove(temporary);
-        return false;
+        /* Some Android/FAT storage paths refuse POSIX-style replacement of an
+         * existing destination. Keep the ordinary atomic rename first, then
+         * fall back to replacing only the derived cache file. */
+        if (!rb->file_exists(filename) || rb->remove(filename) < 0
+                || rb->rename(temporary, filename) < 0) {
+            rb->remove(temporary);
+            return false;
+        }
+        cache_stats.atomic_replace_fallbacks++;
     }
     return true;
 }
@@ -2418,11 +2429,16 @@ static int create_empty_slide(bool force)
         int result = scaled_read_bmp_file(EMPTY_SLIDE_BMP, &aa_cache.input_bmp,
                              aa_cache.buf_sz, format, &format_transposed);
         if (result <= 0 || aa_cache.input_bmp.width <= 0
-                || aa_cache.input_bmp.height <= 0)
+                || aa_cache.input_bmp.height <= 0) {
+            cache_stats.empty_slide_decode_failures++;
             return false;
+        }
 
+        /* A writable derived cache is preferred, but the decoded RAM bitmap is
+         * still valid if persistence fails. load_empty_slide() will keep that
+         * clean image resident instead of aborting PictureFlow. */
         if (!save_pfraw(EMPTY_SLIDE, &aa_cache.input_bmp))
-            return false;
+            cache_stats.empty_slide_write_failures++;
     }
 
     return true;
@@ -2799,6 +2815,26 @@ static int alloc_bitmap_slide(const struct bitmap *bm, int prio)
     cached->width = bm->width;
     cached->height = bm->height;
     rb->memcpy(sizeof(struct dim) + (char *)cached, bm->data, pixel_bytes);
+    return hid;
+}
+
+/** Load, rebuild, or retain a clean in-memory missing-art slide. */
+static int load_empty_slide(void)
+{
+    int hid = read_pfraw(EMPTY_SLIDE, 0, NULL);
+    if (hid >= 0)
+        return hid;
+
+    if (!create_empty_slide(true))
+        return -1;
+
+    hid = read_pfraw(EMPTY_SLIDE, 0, NULL);
+    if (hid >= 0)
+        return hid;
+
+    hid = alloc_bitmap_slide(&aa_cache.input_bmp, 0);
+    if (hid >= 0)
+        cache_stats.empty_slide_memory_fallbacks++;
     return hid;
 }
 
@@ -3484,9 +3520,7 @@ static bool sort_albums(int new_sorting, bool from_settings)
 
     /* Empty cache and restart cover loading thread */
     rb->buflib_init(&buf_ctx, (void *)pf_idx.buf, pf_idx.buf_sz);
-    empty_slide_hid = read_pfraw(EMPTY_SLIDE, 0, NULL);
-    if (empty_slide_hid < 0 && create_empty_slide(true))
-        empty_slide_hid = read_pfraw(EMPTY_SLIDE, 0, NULL);
+    empty_slide_hid = load_empty_slide();
     if (empty_slide_hid < 0)
         return false;
     initialize_slide_cache();
@@ -3723,19 +3757,27 @@ static void update_scroll_animation(void)
 */
 static void write_cache_diagnostics(void)
 {
-    char report[384];
+    char report[640];
     int length = rb->snprintf(report, sizeof(report),
-        "build=beta2-p10-pictureflow-v3\n"
+        "build=beta2-p11-pictureflow-v4\n"
         "cache_version=%d\n"
         "pfraw_reads=%u\n"
         "pfraw_missing=%u\n"
         "pfraw_corrupt=%u\n"
+        "atomic_replace_fallbacks=%u\n"
+        "empty_slide_decode_failures=%u\n"
+        "empty_slide_write_failures=%u\n"
+        "empty_slide_memory_fallbacks=%u\n"
         "on_demand_covers=%u\n"
         "confirmed_missing_art=%u\n"
         "visible_preload_failures=%u\n"
         "render_misses=%u\n",
         CACHE_VERSION, cache_stats.pfraw_reads, cache_stats.pfraw_missing,
-        cache_stats.pfraw_corrupt, cache_stats.on_demand_covers,
+        cache_stats.pfraw_corrupt, cache_stats.atomic_replace_fallbacks,
+        cache_stats.empty_slide_decode_failures,
+        cache_stats.empty_slide_write_failures,
+        cache_stats.empty_slide_memory_fallbacks,
+        cache_stats.on_demand_covers,
         cache_stats.confirmed_missing_art,
         cache_stats.visible_preload_failures, cache_stats.render_misses);
     if (length <= 0)
@@ -4859,9 +4901,7 @@ static bool init(void)
     if (pf_cfg.cache_version != CACHE_VERSION)
         config_save(CACHE_VERSION, pf_cfg.update_albumart);
 
-    empty_slide_hid = read_pfraw(EMPTY_SLIDE, 0, NULL);
-    if (empty_slide_hid < 0 && create_empty_slide(true))
-        empty_slide_hid = read_pfraw(EMPTY_SLIDE, 0, NULL);
+    empty_slide_hid = load_empty_slide();
     if (empty_slide_hid < 0)
     {
         error_wait("Unable to load empty slide image");
