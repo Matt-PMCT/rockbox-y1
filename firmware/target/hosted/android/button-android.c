@@ -285,6 +285,39 @@ Java_org_rockbox_RockboxFramebuffer_buttonHandlerRepeat(JNIEnv*env, jclass class
     return false;
 }
 
+JNIEXPORT bool JNICALL
+Java_org_rockbox_RockboxFramebuffer_isVolumeLongPressSkipEnabled(
+    JNIEnv *env, jclass class)
+{
+    (void)env;
+    (void)class;
+    return global_settings.volume_longpress_skip;
+}
+
+JNIEXPORT bool JNICALL
+Java_org_rockbox_RockboxFramebuffer_dispatchSleepVolumeLongPress(
+    JNIEnv *env, jclass class, jint keycode)
+{
+    (void)env;
+    (void)class;
+    unsigned button;
+
+    if (!global_settings.volume_longpress_skip)
+        return false;
+
+    if (keycode == KEYCODE_VOLUME_UP)
+        button = BUTTON_MEDIA_NEXT;
+    else if (keycode == KEYCODE_VOLUME_DOWN)
+        button = BUTTON_MEDIA_PREV;
+    else
+        return false;
+
+    wait_rockbox_ready();
+    reset_poweroff_timer();
+    button_queue_post(button, 0);
+    return true;
+}
+
 void button_init_device(void)
 {
     JNIEnv e = *env_ptr;

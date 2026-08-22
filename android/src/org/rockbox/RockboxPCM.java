@@ -34,7 +34,10 @@ import android.media.AudioManager;
 import android.media.AudioTrack;
 import android.os.Handler;
 import android.os.HandlerThread;
+import android.os.PowerManager;
 import android.os.Process;
+import android.os.SystemClock;
+import android.view.KeyEvent;
 
 public class RockboxPCM extends AudioTrack 
 {
@@ -55,6 +58,9 @@ public class RockboxPCM extends AudioTrack
     private int refillmark;
     private int maxstreamvolume;
     private int setstreamvolume = -1;
+    private int lastObservedStreamVolume = -1;
+    private final Y2SleepVolumeLongPress sleepVolumeLongPress =
+            new Y2SleepVolumeLongPress();
     private float minpcmvolume;
     private float curpcmvolume = 0;
     private float pcmrange;
@@ -80,6 +86,7 @@ public class RockboxPCM extends AudioTrack
         audiomanager =
             (AudioManager) rbservice.getSystemService(Context.AUDIO_SERVICE);
         maxstreamvolume = audiomanager.getStreamMaxVolume(streamtype);
+        lastObservedStreamVolume = audiomanager.getStreamVolume(streamtype);
 
         minpcmvolume = getMinVolume();
         pcmrange = getMaxVolume() - minpcmvolume;
@@ -319,13 +326,23 @@ public class RockboxPCM extends AudioTrack
                     "android.media.EXTRA_VOLUME_STREAM_TYPE", -1);
                 int volume = intent.getIntExtra(
                     "android.media.EXTRA_VOLUME_STREAM_VALUE", -1);
+                int previousVolume = intent.getIntExtra(
+                    "android.media.EXTRA_PREV_VOLUME_STREAM_VALUE",
+                    lastObservedStreamVolume);
 
                 if (streamType == RockboxPCM.streamtype &&
                     volume != -1 &&
                     volume != setstreamvolume &&
                     rbservice.isRockboxRunning())
                 {
+                    lastObservedStreamVolume = volume;
+                    if (handleSleepVolumeChange(previousVolume, volume))
+                        return;
                     postVolume(volume);
+                }
+                else if (streamType == RockboxPCM.streamtype && volume != -1)
+                {
+                    lastObservedStreamVolume = volume;
                 }
             }
         };
@@ -341,6 +358,63 @@ public class RockboxPCM extends AudioTrack
         rbservice.registerReceiver(
             broadcastReceiver,
             new IntentFilter("android.media.VOLUME_CHANGED_ACTION"));
+    }
+
+    private boolean handleSleepVolumeChange(int previousVolume, int volume)
+    {
+        boolean screenOff = false;
+        boolean enabled = false;
+        try
+        {
+            PowerManager power = (PowerManager)
+                    rbservice.getSystemService(Context.POWER_SERVICE);
+            screenOff = power != null && !power.isScreenOn();
+            enabled = screenOff
+                    && RockboxFramebuffer.isVolumeLongPressSkipEnabled();
+        }
+        catch (Throwable t)
+        {
+            sleepVolumeLongPress.reset();
+            Y2Marker.write(rbservice,
+                    "SleepVolumeLongPress:eligibility failed", t);
+            return false;
+        }
+
+        int action = sleepVolumeLongPress.onVolumeChange(
+                SystemClock.uptimeMillis(), previousVolume, volume, enabled);
+        if (action == Y2SleepVolumeLongPress.PASS)
+            return false;
+
+        int baseVolume = sleepVolumeLongPress.getBaseVolume();
+        if (baseVolume >= 0 && baseVolume <= maxstreamvolume)
+        {
+            setstreamvolume = baseVolume;
+            lastObservedStreamVolume = baseVolume;
+            audiomanager.setStreamVolume(streamtype, baseVolume, 0);
+            postVolume(baseVolume);
+        }
+
+        if (action == Y2SleepVolumeLongPress.SUPPRESS)
+        {
+            Y2Marker.write(rbservice,
+                    "SleepVolumeLongPress:suppressed held repeat"
+                    + " volume=" + volume + " restored=" + baseVolume);
+            return true;
+        }
+
+        int keyCode = action == Y2SleepVolumeLongPress.SKIP_UP
+                ? KeyEvent.KEYCODE_VOLUME_UP : KeyEvent.KEYCODE_VOLUME_DOWN;
+        boolean dispatched =
+                RockboxFramebuffer.dispatchSleepVolumeLongPress(keyCode);
+        Y2Marker.write(rbservice,
+                "SleepVolumeLongPress:dispatch action=" + action
+                + " keyCode=" + keyCode
+                + " dispatched=" + dispatched
+                + " volume=" + volume
+                + " restored=" + baseVolume);
+        /* The classified hold owns this broadcast even if the setting changes
+         * during dispatch. Never re-apply the transient held-key volume. */
+        return true;
     }
 
     private int bytes2frames(int bytes) 

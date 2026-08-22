@@ -342,6 +342,8 @@ public class RockboxFramebuffer extends SurfaceView
     private native void touchHandler(boolean down, int x, int y);
     public native static boolean buttonHandler(int keycode, boolean state);
     public native static boolean buttonHandlerRepeat(int keycode);
+    public native static boolean isVolumeLongPressSkipEnabled();
+    public native static boolean dispatchSleepVolumeLongPress(int keycode);
     public native static void triggerVibrationNative(int baseDuration, int boostDuration);
     
     public native void surfaceCreated(SurfaceHolder holder);
