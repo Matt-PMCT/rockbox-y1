@@ -290,8 +290,8 @@ typedef fb_data pix_t;
 #define ERROR_USER_ABORT    -4
 
 /* current version for cover cache */
-#define CACHE_VERSION 6
-#define PFRAW_MAGIC 0x36524650U /* "PFR6" on the little-endian Y2 */
+#define CACHE_VERSION 7
+#define PFRAW_MAGIC 0x37524650U /* "PFR7" on the little-endian Y2 */
 #define CONFIG_VERSION 1
 #define CONFIG_FILE "pictureflow.cfg"
 #define INDEX_HDR "PFID"
@@ -471,8 +471,13 @@ struct pictureflow_cache_stats {
     unsigned int pfraw_corrupt;
     unsigned int atomic_replace_fallbacks;
     unsigned int empty_slide_decode_failures;
+    int empty_slide_decode_result;
+    int empty_slide_size_probe_result;
+    unsigned int empty_slide_resource_missing;
+    unsigned int empty_slide_generated_fallbacks;
     unsigned int empty_slide_write_failures;
     unsigned int empty_slide_memory_fallbacks;
+    unsigned int albumart_buffer_bytes;
     unsigned int on_demand_covers;
     unsigned int confirmed_missing_art;
     unsigned int visible_preload_failures;
@@ -2419,6 +2424,7 @@ static int create_empty_slide(bool force)
         return false;
 
     if ( force || ! rb->file_exists( EMPTY_SLIDE ) )  {
+        cache_stats.albumart_buffer_bytes = aa_cache.buf_sz;
         aa_cache.input_bmp.width = DISPLAY_WIDTH;
         aa_cache.input_bmp.height = DISPLAY_HEIGHT;
 #if LCD_DEPTH > 1
@@ -2426,12 +2432,35 @@ static int create_empty_slide(bool force)
 #endif
         aa_cache.input_bmp.data = (char*)aa_cache.buf;
 
+        struct bitmap size_probe = aa_cache.input_bmp;
+        cache_stats.empty_slide_resource_missing =
+                rb->file_exists(EMPTY_SLIDE_BMP) ? 0 : 1;
+        cache_stats.empty_slide_size_probe_result = scaled_read_bmp_file(
+                EMPTY_SLIDE_BMP, &size_probe, aa_cache.buf_sz,
+                format|FORMAT_RETURN_SIZE, &format_transposed);
+
         int result = scaled_read_bmp_file(EMPTY_SLIDE_BMP, &aa_cache.input_bmp,
                              aa_cache.buf_sz, format, &format_transposed);
+        cache_stats.empty_slide_decode_result = result;
         if (result <= 0 || aa_cache.input_bmp.width <= 0
                 || aa_cache.input_bmp.height <= 0) {
             cache_stats.empty_slide_decode_failures++;
-            return false;
+            /* The Android resource archive can be current while an individual
+             * companion bitmap has disappeared from shared storage. Older
+             * PictureFlow builds ignored that decoder failure and serialized
+             * untouched dimensions plus uninitialised pixels, producing the
+             * corrupt-looking placeholder seen on the Y2. Use a deterministic
+             * blank native slide instead: PictureFlow can start, and missing or
+             * delayed cover art never exposes arbitrary cache memory. */
+            aa_cache.input_bmp.width = DISPLAY_WIDTH;
+            aa_cache.input_bmp.height = DISPLAY_HEIGHT;
+#if LCD_DEPTH > 1
+            aa_cache.input_bmp.format = FORMAT_NATIVE;
+#endif
+            aa_cache.input_bmp.data = (char*)aa_cache.buf;
+            rb->memset(aa_cache.input_bmp.data, 0,
+                    sizeof(pix_t) * DISPLAY_WIDTH * DISPLAY_HEIGHT);
+            cache_stats.empty_slide_generated_fallbacks++;
         }
 
         /* A writable derived cache is preferred, but the decoded RAM bitmap is
@@ -3759,15 +3788,20 @@ static void write_cache_diagnostics(void)
 {
     char report[640];
     int length = rb->snprintf(report, sizeof(report),
-        "build=beta2-p11-pictureflow-v5\n"
+        "build=beta2-p11-pictureflow-v6\n"
         "cache_version=%d\n"
         "pfraw_reads=%u\n"
         "pfraw_missing=%u\n"
         "pfraw_corrupt=%u\n"
         "atomic_replace_fallbacks=%u\n"
         "empty_slide_decode_failures=%u\n"
+        "empty_slide_decode_result=%d\n"
+        "empty_slide_size_probe_result=%d\n"
+        "empty_slide_resource_missing=%u\n"
+        "empty_slide_generated_fallbacks=%u\n"
         "empty_slide_write_failures=%u\n"
         "empty_slide_memory_fallbacks=%u\n"
+        "albumart_buffer_bytes=%u\n"
         "on_demand_covers=%u\n"
         "confirmed_missing_art=%u\n"
         "visible_preload_failures=%u\n"
@@ -3775,8 +3809,13 @@ static void write_cache_diagnostics(void)
         CACHE_VERSION, cache_stats.pfraw_reads, cache_stats.pfraw_missing,
         cache_stats.pfraw_corrupt, cache_stats.atomic_replace_fallbacks,
         cache_stats.empty_slide_decode_failures,
+        cache_stats.empty_slide_decode_result,
+        cache_stats.empty_slide_size_probe_result,
+        cache_stats.empty_slide_resource_missing,
+        cache_stats.empty_slide_generated_fallbacks,
         cache_stats.empty_slide_write_failures,
         cache_stats.empty_slide_memory_fallbacks,
+        cache_stats.albumart_buffer_bytes,
         cache_stats.on_demand_covers,
         cache_stats.confirmed_missing_art,
         cache_stats.visible_preload_failures, cache_stats.render_misses);
