@@ -95,6 +95,7 @@ public class RockboxService extends Service
     private RunForegroundManager mFgRunner;
     private MediaButtonReceiver mMediaButtonReceiver;
     private ResultReceiver mResultReceiver;
+    private static boolean bootTitleReadyPublished;
 
     /* possible result values for intent handling */ 
     public static final int RESULT_INVOKING_MAIN = 0;
@@ -274,7 +275,7 @@ public class RockboxService extends Service
                     System.loadLibrary("rockbox");
                     Y2Marker.write(RockboxService.this,
                             "RockboxService:System.loadLibrary rockbox success"
-                            + " build=beta2-p12-volume-longpress-v5 versionCode=118");
+                            + " build=beta2-p14-boot-presentation-v1 versionCode=119");
                     putResult(RESULT_LIB_LOADED, bdata);
                     Y2Marker.write(RockboxService.this,
                             "RockboxService:RESULT_LIB_LOADED sent");
@@ -1007,6 +1008,51 @@ public class RockboxService extends Service
         }
     }
 
+    /** Called once native Rockbox has posted the complete boot title frame. */
+    public synchronized void notifyRockboxTitleReady()
+    {
+        if (bootTitleReadyPublished)
+            return;
+
+        File ready = new File(getFilesDir(), "y2_boot_title_ready.txt");
+        File temporary = new File(getFilesDir(),
+                "y2_boot_title_ready.txt.tmp");
+        FileOutputStream output = null;
+        try {
+            String bootId = Y2BootState.currentBootId();
+            String text = "protocol=1\n"
+                    + "boot_id=" + bootId + "\n"
+                    + "route=" + Y2BootState.BOOT_ROCKBOX + "\n"
+                    + "title_ready=1\n"
+                    + "elapsed_ms=" + SystemClock.elapsedRealtime() + "\n";
+            output = new FileOutputStream(temporary, false);
+            output.write(text.getBytes("UTF-8"));
+            output.flush();
+            output.getFD().sync();
+            output.close();
+            output = null;
+            if (ready.exists() && !ready.delete())
+                throw new IOException("cannot replace prior title-ready file");
+            if (!temporary.renameTo(ready))
+                throw new IOException("cannot atomically publish title-ready file");
+            bootTitleReadyPublished = true;
+            Y2Marker.write(this,
+                    "RockboxService:title frame ready bootId=" + bootId);
+        } catch (Throwable t) {
+            Y2Marker.write(this,
+                    "RockboxService:title readiness signal failed", t);
+        } finally {
+            if (output != null) {
+                try {
+                    output.close();
+                } catch (IOException ignored) {
+                }
+            }
+            if (!bootTitleReadyPublished)
+                temporary.delete();
+        }
+    }
+
     /** Called by native Rockbox after the root menu has been drawn. */
     public void notifyRockboxRootReady()
     {
@@ -1204,7 +1250,7 @@ public class RockboxService extends Service
 
     public void reportNativeCoreReady() {
         Y2Marker.write(this,
-                "NativeCore:ready build=beta2-p12-volume-longpress-v5 versionCode=118");
+                "NativeCore:ready build=beta2-p14-boot-presentation-v1 versionCode=119");
     }
 
     private void copyViewersFolder(String sourceDir, String destDir) {

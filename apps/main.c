@@ -78,6 +78,9 @@
 #include "bootchart.h"
 #include "logdiskf.h"
 #include "bootdata.h"
+#if (CONFIG_PLATFORM & PLATFORM_ANDROID)
+#include "../firmware/target/hosted/android/external-apps-android.h"
+#endif
 #if defined(HAVE_DEVICEDATA)
 #include "devicedata.h"
 #endif
@@ -241,9 +244,14 @@ int show_logo_boot( void ) INIT_ATTR;
 int show_logo_boot( void )
 {
 #if (CONFIG_PLATFORM & PLATFORM_ANDROID)
-    /* The Android route shield owns boot presentation until the real root UI. */
-    return 0;
-#else
+    static bool android_boot_title_shown = false;
+
+    /* Later dircache/tagcache rebuilds call this function again. The P14 title
+     * handoff is a cold-start presentation event and must happen only once. */
+    if (android_boot_title_shown)
+        return 0;
+    android_boot_title_shown = true;
+#endif
     unsigned char version[32];
     int font_h, ver_w;
     snprintf(version, sizeof(version), "Ver. %s", rbversion);
@@ -266,6 +274,13 @@ int show_logo_boot( void )
 #endif
     lcd_setfont(FONT_UI);
     lcd_update();
+#if (CONFIG_PLATFORM & PLATFORM_ANDROID)
+    /* Publish only after lcd_update() has posted a complete title framebuffer.
+     * The root-owned presentation guard then stops SPYCE over this ready frame.
+     * Keep startup out of root_menu() for the requested one-second title dwell. */
+    android_rockbox_title_ready();
+    sleep(HZ);
+#endif
 #ifdef HAVE_REMOTE_LCD
     lcd_remote_clear_display();
     lcd_remote_bmp(&bm_remote_rockboxlogo, 0, 10);
@@ -282,7 +297,6 @@ int show_logo_boot( void )
     sleep(HZ); /* sim is too fast to see logo */
 #endif
     return 0;
-#endif /* PLATFORM_ANDROID */
 }
 
 #ifdef HAVE_DIRCACHE

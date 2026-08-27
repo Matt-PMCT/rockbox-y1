@@ -35,6 +35,9 @@ int android_bluetooth_settings_launch(void);
  */
 int android_fm_radio_launch(void);
 
+/** Tell the boot presenter that the complete Rockbox title is posted. */
+void android_rockbox_title_ready(void);
+
 /** Tell the Android route owner that the visible root menu is drawn. */
 void android_rockbox_root_ready(void);
 

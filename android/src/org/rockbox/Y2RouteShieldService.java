@@ -545,12 +545,12 @@ public class Y2RouteShieldService extends Service {
         }
 
         if (!launchRequested) {
-            if (mode == MODE_BOOT && !storageReadyAndQuiet()) {
+            if (mode == MODE_BOOT && !storageReady(false)) {
                 handler.postDelayed(coordinator, POLL_MS);
                 return;
             }
             if ((mode == MODE_USB_RETURN || mode == MODE_NATIVE_EXIT)
-                    && !storageReadyAndQuiet()) {
+                    && !storageReady(true)) {
                 handler.postDelayed(coordinator, POLL_MS);
                 return;
             }
@@ -578,11 +578,17 @@ public class Y2RouteShieldService extends Service {
         handler.postDelayed(coordinator, POLL_MS);
     }
 
-    private boolean storageReadyAndQuiet() {
+    private boolean storageReady(boolean requireSecondaryAndQuiet) {
         File primary = Environment.getExternalStorageDirectory();
         boolean primaryReady = Environment.MEDIA_MOUNTED.equals(
                 Environment.getExternalStorageState())
                 && primary != null && primary.canRead() && primary.canWrite();
+        /* Cold boot can begin native startup as soon as the primary volume is
+         * usable. RockboxActivity retains its bounded storage verification;
+         * the stricter secondary-volume/quiet gate remains exclusive to USB
+         * return and native-exit recovery. */
+        if (!requireSecondaryAndQuiet)
+            return primaryReady;
         boolean secondaryExpected = Y2BootState.isSecondaryStorageExpected(this);
         boolean secondaryReady = !secondaryExpected
                 || (new File("/storage/sdcard1").canRead()
