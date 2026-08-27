@@ -159,6 +159,7 @@
 /*#define AUTOROCK*/ /* define this to check for "autostart.rock" on boot */
 
 static void init(void);
+int show_logo_boot(void) INIT_ATTR;
 /* main(), and various functions called by main() and init() may be
  * be INIT_ATTR. These functions must not be called after the final call
  * to root_menu() at the end of main()
@@ -233,6 +234,19 @@ int main(void)
 #endif /* #ifdef AUTOROCK */
 
     global_status.last_volume_change = 0;
+#if (CONFIG_PLATFORM & PLATFORM_ANDROID)
+    /* The ordinary boot logo is drawn near the start of init(), before
+     * storage, settings, database and menu setup.  Keep that early frame
+     * hidden behind Android's native boot animation.  Redraw the complete
+     * title only here, after every startup task has finished and immediately
+     * before root_menu() creates the first interactive frame. */
+    show_logo_boot();
+    android_rockbox_title_ready();
+    /* The KitKat root guard polls once per second.  This leaves more than one
+     * visible second after the native animation observes the title gate, even
+     * when the signal arrives just after a poll. */
+    sleep(2 * HZ + HZ / 4);
+#endif
     /* no calls INIT_ATTR functions after this point anymore!
      * see definition of INIT_ATTR in config.h */
     CHART(">root_menu");
@@ -240,18 +254,8 @@ int main(void)
 }
 
 /* The disk isn't ready at boot, rblogo is stored in bin and erased after boot */
-int show_logo_boot( void ) INIT_ATTR;
 int show_logo_boot( void )
 {
-#if (CONFIG_PLATFORM & PLATFORM_ANDROID)
-    static bool android_boot_title_shown = false;
-
-    /* Later dircache/tagcache rebuilds call this function again. The P14 title
-     * handoff is a cold-start presentation event and must happen only once. */
-    if (android_boot_title_shown)
-        return 0;
-    android_boot_title_shown = true;
-#endif
     unsigned char version[32];
     int font_h, ver_w;
     snprintf(version, sizeof(version), "Ver. %s", rbversion);
@@ -274,16 +278,6 @@ int show_logo_boot( void )
 #endif
     lcd_setfont(FONT_UI);
     lcd_update();
-#if (CONFIG_PLATFORM & PLATFORM_ANDROID)
-    /* Publish only after lcd_update() has posted a complete title framebuffer.
-     * The root-owned presentation guard then stops SPYCE over this ready frame.
-     * Keep startup out of root_menu() for the requested one-second title dwell. */
-    android_rockbox_title_ready();
-    /* The root guard polls the Binder mailbox at 500 ms. Keep the complete
-     * title framebuffer for 1.5 seconds so its visible dwell remains at
-     * least one full second after the native animation is removed. */
-    sleep(HZ + HZ / 2);
-#endif
 #ifdef HAVE_REMOTE_LCD
     lcd_remote_clear_display();
     lcd_remote_bmp(&bm_remote_rockboxlogo, 0, 10);

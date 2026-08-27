@@ -96,6 +96,7 @@ public class RockboxService extends Service
     private MediaButtonReceiver mMediaButtonReceiver;
     private ResultReceiver mResultReceiver;
     private static boolean bootTitleReadyPublished;
+    private static boolean bootRootHapticPublished;
 
     /* possible result values for intent handling */ 
     public static final int RESULT_INVOKING_MAIN = 0;
@@ -275,7 +276,7 @@ public class RockboxService extends Service
                     System.loadLibrary("rockbox");
                     Y2Marker.write(RockboxService.this,
                             "RockboxService:System.loadLibrary rockbox success"
-                            + " build=beta2-p14-boot-presentation-v2 versionCode=120");
+                            + " build=beta2-p14-boot-presentation-v3 versionCode=121");
                     putResult(RESULT_LIB_LOADED, bdata);
                     Y2Marker.write(RockboxService.this,
                             "RockboxService:RESULT_LIB_LOADED sent");
@@ -1035,19 +1036,25 @@ public class RockboxService extends Service
     }
 
     /** Called by native Rockbox after the root menu has been drawn. */
-    public void notifyRockboxRootReady()
+    public synchronized void notifyRockboxRootReady()
     {
         try {
             boolean releaseReadyPublished = publishBootAnimationRootReady();
-            Vibrator vibrator = (Vibrator) getSystemService(VIBRATOR_SERVICE);
-            if (vibrator != null)
-                vibrator.vibrate(45L);
+            boolean hapticEmitted = false;
+            if (!bootRootHapticPublished) {
+                bootRootHapticPublished = true;
+                Vibrator vibrator = (Vibrator) getSystemService(VIBRATOR_SERVICE);
+                if (vibrator != null)
+                    vibrator.vibrate(45L);
+                hapticEmitted = true;
+            }
             Intent ready = new Intent(this, Y2RouteShieldService.class);
             ready.setAction(Y2RouteShieldService.ACTION_ROOT_READY);
             startService(ready);
             Y2Marker.write(this,
-                    "RockboxService:root menu ready haptic and native release marker"
-                    + " published=" + releaseReadyPublished);
+                    "RockboxService:root menu ready native release marker"
+                    + " published=" + releaseReadyPublished
+                    + " oneShotHapticEmitted=" + hapticEmitted);
         } catch (Throwable t) {
             Y2Marker.write(this,
                     "RockboxService:root menu readiness signal failed", t);
@@ -1231,7 +1238,7 @@ public class RockboxService extends Service
 
     public void reportNativeCoreReady() {
         Y2Marker.write(this,
-                "NativeCore:ready build=beta2-p14-boot-presentation-v2 versionCode=120");
+                "NativeCore:ready build=beta2-p14-boot-presentation-v3 versionCode=121");
     }
 
     private void copyViewersFolder(String sourceDir, String destDir) {

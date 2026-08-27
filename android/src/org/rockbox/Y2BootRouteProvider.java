@@ -502,17 +502,24 @@ public final class Y2BootRouteProvider extends ContentProvider {
         if (match == TITLE_READY_SIGNAL) {
             requireBrokerCaller();
             String[] columns = {
-                PROTOCOL_VERSION, BOOT_ID, ROUTE, TITLE_READY
+                PROTOCOL_VERSION, BOOT_ID, ROUTE, TITLE_READY, ROOT_READY
             };
             MatrixCursor cursor = new MatrixCursor(columns);
-            String bootId = titleReadyStore.getString(BOOT_ID, null);
-            if ("1".equals(titleReadyStore.getString(TITLE_READY, null))
-                    && isCurrentBootId(bootId)) {
+            String titleBootId = titleReadyStore.getString(BOOT_ID, null);
+            String rootBootId = rootReadyStore.getString(BOOT_ID, null);
+            boolean titleReady = "1".equals(
+                    titleReadyStore.getString(TITLE_READY, null))
+                    && isCurrentBootId(titleBootId);
+            boolean rootReady = "1".equals(
+                    rootReadyStore.getString(ROOT_READY, null))
+                    && isCurrentBootId(rootBootId);
+            if (titleReady || rootReady) {
                 cursor.addRow(new Object[] {
-                    titleReadyStore.getString(PROTOCOL_VERSION, null),
-                    bootId,
-                    titleReadyStore.getString(ROUTE, null),
-                    titleReadyStore.getString(TITLE_READY, null)
+                    EXPECTED_PROTOCOL_VERSION,
+                    titleReady ? titleBootId : rootBootId,
+                    Y2BootState.BOOT_ROCKBOX,
+                    titleReady ? "1" : "0",
+                    rootReady ? "1" : "0"
                 });
             }
             cursor.setNotificationUri(

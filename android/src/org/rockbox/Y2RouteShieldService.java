@@ -71,7 +71,9 @@ public class Y2RouteShieldService extends Service {
     private static final long STOCK_READY_STABLE_MS = 200L;
     private static final long STOCK_FAIL_OPEN_MS = 10000L;
     private static final long BOOT_FRAME_MS = 50L;
-    private static final int BOOT_FRAME_COUNT = 117;
+    /* P14 packages retain one exact 39-frame cycle.  Keep the optional Android
+     * continuation loader aligned with the installed archive. */
+    private static final int BOOT_FRAME_COUNT = 39;
     private static final long SYSTEM_ANIMATION_FIRST_FRAME_MS = 5967L;
     private static final long NATIVE_EXIT_WINDOW_MS = 60000L;
     private static final int MAX_NATIVE_EXIT_RECOVERIES = 3;
