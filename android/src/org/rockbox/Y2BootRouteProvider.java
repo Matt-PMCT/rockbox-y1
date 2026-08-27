@@ -29,6 +29,8 @@ public final class Y2BootRouteProvider extends ContentProvider {
             Uri.parse("content://" + AUTHORITY + "/clock_response");
     public static final Uri ROOT_READY_URI =
             Uri.parse("content://" + AUTHORITY + "/root_ready");
+    public static final Uri TITLE_READY_URI =
+            Uri.parse("content://" + AUTHORITY + "/title_ready");
     public static final Uri ROCKBOX_LAUNCH_URI =
             Uri.parse("content://" + AUTHORITY + "/rockbox_launch");
     public static final Uri ROCKBOX_USB_SESSION_URI =
@@ -47,6 +49,7 @@ public final class Y2BootRouteProvider extends ContentProvider {
     public static final String CLOCK_VALUE = "clock_value";
     public static final String ROUTE = "route";
     public static final String ROOT_READY = "root_ready";
+    public static final String TITLE_READY = "title_ready";
     public static final String AUTHORIZED = "authorized";
     public static final String AUTHORIZED_ELAPSED_MS = "authorized_elapsed_ms";
     public static final String READY = "ready";
@@ -62,9 +65,11 @@ public final class Y2BootRouteProvider extends ContentProvider {
     private static final int ROCKBOX_USB_SESSION_AUTHORITY = 7;
     private static final int USB_CLEANUP_REQUEST = 8;
     private static final int USB_CLEANUP_RESPONSE = 9;
+    private static final int TITLE_READY_SIGNAL = 10;
     private static final String REQUEST_STORE = "y2_boot_route_ipc";
     private static final String CLOCK_STORE = "y2_clock_ipc";
     private static final String ROOT_READY_STORE = "y2_bootanim_ready_ipc";
+    private static final String TITLE_READY_STORE = "y2_boot_title_ready_ipc";
     private static final String ROCKBOX_LAUNCH_STORE =
             "y2_rockbox_launch_ipc";
     private static final String ROCKBOX_USB_SESSION_STORE =
@@ -84,6 +89,7 @@ public final class Y2BootRouteProvider extends ContentProvider {
         URI_MATCHER.addURI(AUTHORITY, "clock_request", CLOCK_REQUEST);
         URI_MATCHER.addURI(AUTHORITY, "clock_response", CLOCK_RESPONSE);
         URI_MATCHER.addURI(AUTHORITY, "root_ready", ROOT_READY_SIGNAL);
+        URI_MATCHER.addURI(AUTHORITY, "title_ready", TITLE_READY_SIGNAL);
         URI_MATCHER.addURI(
                 AUTHORITY, "rockbox_launch", ROCKBOX_LAUNCH_AUTHORIZATION);
         URI_MATCHER.addURI(
@@ -98,6 +104,7 @@ public final class Y2BootRouteProvider extends ContentProvider {
     private SharedPreferences requestStore;
     private SharedPreferences clockStore;
     private SharedPreferences rootReadyStore;
+    private SharedPreferences titleReadyStore;
     private SharedPreferences rockboxLaunchStore;
     private SharedPreferences rockboxUsbSessionStore;
     private SharedPreferences usbCleanupStore;
@@ -107,6 +114,7 @@ public final class Y2BootRouteProvider extends ContentProvider {
         requestStore = getContext().getSharedPreferences(REQUEST_STORE, 0);
         clockStore = getContext().getSharedPreferences(CLOCK_STORE, 0);
         rootReadyStore = getContext().getSharedPreferences(ROOT_READY_STORE, 0);
+        titleReadyStore = getContext().getSharedPreferences(TITLE_READY_STORE, 0);
         rockboxLaunchStore = getContext().getSharedPreferences(
                 ROCKBOX_LAUNCH_STORE, 0);
         rockboxUsbSessionStore = getContext().getSharedPreferences(
@@ -251,6 +259,29 @@ public final class Y2BootRouteProvider extends ContentProvider {
                 throw new IllegalStateException("root-ready commit failed");
             getContext().getContentResolver().notifyChange(ROOT_READY_URI, null);
             return Uri.withAppendedPath(ROOT_READY_URI, bootId);
+        }
+        if (match == TITLE_READY_SIGNAL) {
+            requireAppCaller();
+            String protocolVersion = stringValue(values, PROTOCOL_VERSION);
+            String bootId = stringValue(values, BOOT_ID);
+            String route = stringValue(values, ROUTE);
+            String titleReady = stringValue(values, TITLE_READY);
+            if (!EXPECTED_PROTOCOL_VERSION.equals(protocolVersion)
+                    || !isCurrentBootId(bootId)
+                    || !Y2BootState.BOOT_ROCKBOX.equals(route)
+                    || !"1".equals(titleReady)) {
+                throw new IllegalArgumentException("invalid title-ready signal");
+            }
+            boolean committed = titleReadyStore.edit().clear()
+                    .putString(PROTOCOL_VERSION, protocolVersion)
+                    .putString(BOOT_ID, bootId)
+                    .putString(ROUTE, route)
+                    .putString(TITLE_READY, titleReady)
+                    .commit();
+            if (!committed)
+                throw new IllegalStateException("title-ready commit failed");
+            getContext().getContentResolver().notifyChange(TITLE_READY_URI, null);
+            return Uri.withAppendedPath(TITLE_READY_URI, bootId);
         }
         if (match == ROCKBOX_LAUNCH_AUTHORIZATION) {
             requireAppCaller();
@@ -468,6 +499,26 @@ public final class Y2BootRouteProvider extends ContentProvider {
                     getContext().getContentResolver(), ROOT_READY_URI);
             return cursor;
         }
+        if (match == TITLE_READY_SIGNAL) {
+            requireBrokerCaller();
+            String[] columns = {
+                PROTOCOL_VERSION, BOOT_ID, ROUTE, TITLE_READY
+            };
+            MatrixCursor cursor = new MatrixCursor(columns);
+            String bootId = titleReadyStore.getString(BOOT_ID, null);
+            if ("1".equals(titleReadyStore.getString(TITLE_READY, null))
+                    && isCurrentBootId(bootId)) {
+                cursor.addRow(new Object[] {
+                    titleReadyStore.getString(PROTOCOL_VERSION, null),
+                    bootId,
+                    titleReadyStore.getString(ROUTE, null),
+                    titleReadyStore.getString(TITLE_READY, null)
+                });
+            }
+            cursor.setNotificationUri(
+                    getContext().getContentResolver(), TITLE_READY_URI);
+            return cursor;
+        }
         if (match == ROCKBOX_LAUNCH_AUTHORIZATION) {
             requireAppCaller();
             String[] columns = {
@@ -581,6 +632,11 @@ public final class Y2BootRouteProvider extends ContentProvider {
             if (!"1".equals(rootReadyStore.getString(ROOT_READY, null)))
                 return 0;
             store = rootReadyStore;
+        } else if (match == TITLE_READY_SIGNAL) {
+            requireAppOrBrokerCaller();
+            if (!"1".equals(titleReadyStore.getString(TITLE_READY, null)))
+                return 0;
+            store = titleReadyStore;
         } else if (match == ROCKBOX_LAUNCH_AUTHORIZATION) {
             requireAppCaller();
             if (!"1".equals(rockboxLaunchStore.getString(AUTHORIZED, null)))
@@ -629,6 +685,8 @@ public final class Y2BootRouteProvider extends ContentProvider {
             return "vnd.android.cursor.item/vnd.rockbox.y2.clock-response";
         if (match == ROOT_READY_SIGNAL)
             return "vnd.android.cursor.item/vnd.rockbox.y2.root-ready";
+        if (match == TITLE_READY_SIGNAL)
+            return "vnd.android.cursor.item/vnd.rockbox.y2.title-ready";
         if (match == ROCKBOX_LAUNCH_AUTHORIZATION)
             return "vnd.android.cursor.item/vnd.rockbox.y2.rockbox-launch";
         if (match == ROCKBOX_USB_SESSION_AUTHORITY)

@@ -279,7 +279,10 @@ int show_logo_boot( void )
      * The root-owned presentation guard then stops SPYCE over this ready frame.
      * Keep startup out of root_menu() for the requested one-second title dwell. */
     android_rockbox_title_ready();
-    sleep(HZ);
+    /* The root guard polls the Binder mailbox at 500 ms. Keep the complete
+     * title framebuffer for 1.5 seconds so its visible dwell remains at
+     * least one full second after the native animation is removed. */
+    sleep(HZ + HZ / 2);
 #endif
 #ifdef HAVE_REMOTE_LCD
     lcd_remote_clear_display();

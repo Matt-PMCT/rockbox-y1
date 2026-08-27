@@ -275,7 +275,7 @@ public class RockboxService extends Service
                     System.loadLibrary("rockbox");
                     Y2Marker.write(RockboxService.this,
                             "RockboxService:System.loadLibrary rockbox success"
-                            + " build=beta2-p14-boot-presentation-v1 versionCode=119");
+                            + " build=beta2-p14-boot-presentation-v2 versionCode=120");
                     putResult(RESULT_LIB_LOADED, bdata);
                     Y2Marker.write(RockboxService.this,
                             "RockboxService:RESULT_LIB_LOADED sent");
@@ -1013,43 +1013,24 @@ public class RockboxService extends Service
     {
         if (bootTitleReadyPublished)
             return;
-
-        File ready = new File(getFilesDir(), "y2_boot_title_ready.txt");
-        File temporary = new File(getFilesDir(),
-                "y2_boot_title_ready.txt.tmp");
-        FileOutputStream output = null;
         try {
             String bootId = Y2BootState.currentBootId();
-            String text = "protocol=1\n"
-                    + "boot_id=" + bootId + "\n"
-                    + "route=" + Y2BootState.BOOT_ROCKBOX + "\n"
-                    + "title_ready=1\n"
-                    + "elapsed_ms=" + SystemClock.elapsedRealtime() + "\n";
-            output = new FileOutputStream(temporary, false);
-            output.write(text.getBytes("UTF-8"));
-            output.flush();
-            output.getFD().sync();
-            output.close();
-            output = null;
-            if (ready.exists() && !ready.delete())
-                throw new IOException("cannot replace prior title-ready file");
-            if (!temporary.renameTo(ready))
-                throw new IOException("cannot atomically publish title-ready file");
+            ContentValues values = new ContentValues();
+            values.put(Y2BootRouteProvider.PROTOCOL_VERSION,
+                    Y2BootRouteProvider.EXPECTED_PROTOCOL_VERSION);
+            values.put(Y2BootRouteProvider.BOOT_ID, bootId);
+            values.put(Y2BootRouteProvider.ROUTE, Y2BootState.BOOT_ROCKBOX);
+            values.put(Y2BootRouteProvider.TITLE_READY, "1");
+            if (getContentResolver().insert(
+                    Y2BootRouteProvider.TITLE_READY_URI, values) == null)
+                throw new IOException("title-ready provider rejected signal");
             bootTitleReadyPublished = true;
             Y2Marker.write(this,
-                    "RockboxService:title frame ready bootId=" + bootId);
+                    "RockboxService:title frame ready bootId=" + bootId
+                    + " transport=binder-provider");
         } catch (Throwable t) {
             Y2Marker.write(this,
                     "RockboxService:title readiness signal failed", t);
-        } finally {
-            if (output != null) {
-                try {
-                    output.close();
-                } catch (IOException ignored) {
-                }
-            }
-            if (!bootTitleReadyPublished)
-                temporary.delete();
         }
     }
 
@@ -1250,7 +1231,7 @@ public class RockboxService extends Service
 
     public void reportNativeCoreReady() {
         Y2Marker.write(this,
-                "NativeCore:ready build=beta2-p14-boot-presentation-v1 versionCode=119");
+                "NativeCore:ready build=beta2-p14-boot-presentation-v2 versionCode=120");
     }
 
     private void copyViewersFolder(String sourceDir, String destDir) {
