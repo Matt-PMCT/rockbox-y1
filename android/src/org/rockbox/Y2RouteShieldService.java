@@ -62,6 +62,10 @@ public class Y2RouteShieldService extends Service {
             "org.rockbox.y2.ROUTE_SHIELD_ACTIVITY_READY";
     public static final String ACTION_SETTINGS_READY =
             "org.rockbox.y2.ROUTE_SHIELD_SETTINGS_READY";
+    public static final String EXTRA_AUTHENTICATED_ROUTE =
+            "org.rockbox.y2.extra.AUTHENTICATED_ROUTE";
+    public static final String EXTRA_AUTHENTICATED_BOOT_ID =
+            "org.rockbox.y2.extra.AUTHENTICATED_BOOT_ID";
 
     private static final long POLL_MS = 100L;
     private static final long STORAGE_QUIET_MS = 300L;
@@ -162,7 +166,16 @@ public class Y2RouteShieldService extends Service {
                 ? Y2BootState.BOOT_SETTINGS
                 : (ACTION_BEGIN_STOCK.equals(action)
                         ? Y2BootState.BOOT_STOCK : Y2BootState.BOOT_ROCKBOX);
-        if (!Y2BootState.isCurrentFirmwareRoute(this, requiredRoute)) {
+        if (!acceptAuthenticatedRouteStart(intent, action, requiredRoute)) {
+            Y2Marker.write(this,
+                    "Y2RouteShieldService:reject route start"
+                    + " action=" + action
+                    + " requiredRoute=" + requiredRoute
+                    + " currentRoute="
+                    + Y2BootState.getCurrentFirmwareRoute(this)
+                    + " intentRoute=" + authenticatedRoute(intent)
+                    + " intentBootId=" + authenticatedBootId(intent)
+                    + " currentBootId=" + Y2BootState.currentBootId());
             hideShield("effective-route-mismatch");
             stopSelf();
             return START_NOT_STICKY;
@@ -437,6 +450,56 @@ public class Y2RouteShieldService extends Service {
         }
 
         return START_STICKY;
+    }
+
+    /**
+     * BEGIN_* is sent only by authenticated in-package route owners.  Copying
+     * their boot-bound decision into this process closes Android 4.4's
+     * MODE_MULTI_PROCESS reload race: the route process can receive a storage
+     * broadcast and cache `unset` a few milliseconds before Firmware Home
+     * commits the real route.  Readiness callbacks still require the normal
+     * current-session state and cannot establish a route themselves.
+     */
+    private boolean acceptAuthenticatedRouteStart(Intent intent, String action,
+            String requiredRoute) {
+        if (Y2BootState.isCurrentFirmwareRoute(this, requiredRoute))
+            return true;
+
+        boolean beginAction = ACTION_BEGIN_BOOT.equals(action)
+                || ACTION_BEGIN_SETTINGS.equals(action)
+                || ACTION_BEGIN_STOCK.equals(action);
+        String route = authenticatedRoute(intent);
+        String bootId = authenticatedBootId(intent);
+        String currentBootId = Y2BootState.currentBootId();
+        if (!beginAction || !requiredRoute.equals(route)
+                || currentBootId.length() == 0
+                || !currentBootId.equals(bootId))
+            return false;
+
+        Y2BootState.beginFirmwareRouteSession(this, route,
+                "route-shield-authenticated-intent");
+        boolean accepted = Y2BootState.isCurrentFirmwareRoute(
+                this, requiredRoute);
+        Y2Marker.write(this,
+                "Y2RouteShieldService:authenticated route handoff"
+                + " action=" + action
+                + " route=" + route
+                + " bootId=" + bootId
+                + " accepted=" + accepted
+                + " transport=explicit-in-package-intent");
+        return accepted;
+    }
+
+    private static String authenticatedRoute(Intent intent) {
+        String value = intent == null ? null : intent.getStringExtra(
+                EXTRA_AUTHENTICATED_ROUTE);
+        return value == null ? "" : value;
+    }
+
+    private static String authenticatedBootId(Intent intent) {
+        String value = intent == null ? null : intent.getStringExtra(
+                EXTRA_AUTHENTICATED_BOOT_ID);
+        return value == null ? "" : value;
     }
 
     private void beginUsbReturnPresentation() {

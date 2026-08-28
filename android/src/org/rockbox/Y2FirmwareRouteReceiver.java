@@ -76,6 +76,7 @@ public class Y2FirmwareRouteReceiver extends BroadcastReceiver {
             Y2BootState.prepareRockboxLaunch(context, "firmware-route");
             Intent coordinator = new Intent(context, Y2RouteShieldService.class);
             coordinator.setAction(Y2RouteShieldService.ACTION_BEGIN_BOOT);
+            addAuthenticatedRoute(coordinator, route, currentBootId);
             context.startService(coordinator);
             Y2Marker.write(context,
                     "FirmwareRoute:started single-owner boot shield coordinator");
@@ -87,6 +88,7 @@ public class Y2FirmwareRouteReceiver extends BroadcastReceiver {
                     "firmware-route");
             Intent coordinator = new Intent(context, Y2RouteShieldService.class);
             coordinator.setAction(Y2RouteShieldService.ACTION_BEGIN_SETTINGS);
+            addAuthenticatedRoute(coordinator, route, currentBootId);
             context.startService(coordinator);
             Y2Marker.write(context,
                     "FirmwareRoute:started protected Boot Settings coordinator");
@@ -97,9 +99,17 @@ public class Y2FirmwareRouteReceiver extends BroadcastReceiver {
                 "firmware-route");
         Intent coordinator = new Intent(context, Y2RouteShieldService.class);
         coordinator.setAction(Y2RouteShieldService.ACTION_BEGIN_STOCK);
+        addAuthenticatedRoute(coordinator, route, currentBootId);
         context.startService(coordinator);
         Y2Marker.write(context,
                 "FirmwareRoute:stock route, animation handoff monitor started");
+    }
+
+    private static void addAuthenticatedRoute(Intent intent, String route,
+            String bootId) {
+        intent.putExtra(Y2RouteShieldService.EXTRA_AUTHENTICATED_ROUTE, route);
+        intent.putExtra(Y2RouteShieldService.EXTRA_AUTHENTICATED_BOOT_ID,
+                bootId == null ? "" : bootId);
     }
 
     /**

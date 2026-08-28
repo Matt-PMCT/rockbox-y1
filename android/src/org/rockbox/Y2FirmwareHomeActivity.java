@@ -30,6 +30,7 @@ import java.util.List;
 public class Y2FirmwareHomeActivity extends Activity {
     private static final long POLL_MS = 250L;
     private static final long DISPATCH_DEBOUNCE_MS = 1500L;
+    private static final long ROCKBOX_SERVICE_FALLBACK_MS = 2000L;
     private static final String STOCK_PACKAGE = "com.innioasis.y2";
     private static final String STOCK_SPLASH =
             "com.innioasis.y1.activity.SplashActivity";
@@ -322,6 +323,7 @@ public class Y2FirmwareHomeActivity extends Activity {
         try {
             Intent coordinator = new Intent(this, Y2RouteShieldService.class);
             coordinator.setAction(Y2RouteShieldService.ACTION_BEGIN_STOCK);
+            addAuthenticatedRoute(coordinator, Y2BootState.BOOT_STOCK);
             startService(coordinator);
             Intent stock = new Intent();
             stock.setComponent(new ComponentName(STOCK_PACKAGE, STOCK_SPLASH));
@@ -351,10 +353,67 @@ public class Y2FirmwareHomeActivity extends Activity {
                     "root-bootstrap");
             coordinator.setAction(Y2RouteShieldService.ACTION_BEGIN_SETTINGS);
         }
+        addAuthenticatedRoute(coordinator, route);
         startService(coordinator);
         Y2Marker.write(this, "FirmwareHome:started root-owned route=" + route
                 + " physicalRoute=" + physicalRoute);
+        if (Y2BootState.BOOT_ROCKBOX.equals(route))
+            handler.postDelayed(rockboxLaunchFallback,
+                    ROCKBOX_SERVICE_FALLBACK_MS);
     }
+
+    private void addAuthenticatedRoute(Intent intent, String route) {
+        intent.putExtra(Y2RouteShieldService.EXTRA_AUTHENTICATED_ROUTE, route);
+        intent.putExtra(Y2RouteShieldService.EXTRA_AUTHENTICATED_BOOT_ID,
+                Y2BootState.currentBootId());
+    }
+
+    /**
+     * A route-service failure must never leave the native animation spinning
+     * forever.  The normal service arms the Binder authorization immediately;
+     * this path stays dormant in that case.  If no authorization exists after
+     * two seconds, Firmware Home arms the same boot-bound token and performs
+     * one explicit singleTask launch.
+     */
+    private final Runnable rockboxLaunchFallback = new Runnable() {
+        @Override
+        public void run() {
+            if (!currentBootRouteAuthenticated
+                    || !Y2BootState.BOOT_ROCKBOX.equals(effectiveRoute)
+                    || Y2BootState.isRockboxRootReadyThisBoot(
+                            Y2FirmwareHomeActivity.this))
+                return;
+            if (Y2RockboxLaunchAuthorization.adopt(
+                    Y2FirmwareHomeActivity.this,
+                    "firmware-home-service-watchdog")) {
+                Y2Marker.write(Y2FirmwareHomeActivity.this,
+                        "FirmwareHome:route service authorization observed;"
+                        + " fallback not required");
+                return;
+            }
+            if (!Y2RockboxLaunchAuthorization.arm(
+                    Y2FirmwareHomeActivity.this,
+                    "firmware-home-service-watchdog")) {
+                Y2Marker.write(Y2FirmwareHomeActivity.this,
+                        "FirmwareHome:fallback authorization failed");
+                return;
+            }
+            try {
+                Intent activity = new Intent(
+                        Y2FirmwareHomeActivity.this, RockboxActivity.class);
+                activity.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                        | Intent.FLAG_ACTIVITY_CLEAR_TOP
+                        | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                startActivity(activity);
+                Y2Marker.write(Y2FirmwareHomeActivity.this,
+                        "FirmwareHome:fallback launched Rockbox after"
+                        + " missing route-service authorization");
+            } catch (Throwable t) {
+                Y2Marker.write(Y2FirmwareHomeActivity.this,
+                        "FirmwareHome:fallback Rockbox launch failed", t);
+            }
+        }
+    };
 
     private boolean allowDispatch(String route) {
         long now = SystemClock.elapsedRealtime();

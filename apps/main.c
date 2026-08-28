@@ -242,10 +242,10 @@ int main(void)
      * before root_menu() creates the first interactive frame. */
     show_logo_boot();
     android_rockbox_title_ready();
-    /* The KitKat root guard polls once per second.  This leaves more than one
-     * visible second after the native animation observes the title gate, even
-     * when the signal arrives just after a poll. */
-    sleep(2 * HZ + HZ / 4);
+    /* The title-ready provider is queried immediately after authenticated
+     * dispatch. Keep the complete Rockbox title visible for approximately one
+     * second after the native animation releases it. */
+    sleep(HZ + HZ / 4);
     /* show_logo_boot() paints the complete backing framebuffer while the root
      * list's first draw is viewport based. Clear only the backing store here:
      * root_menu() immediately paints and posts the next visible frame, so no

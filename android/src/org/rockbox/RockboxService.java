@@ -276,7 +276,7 @@ public class RockboxService extends Service
                     System.loadLibrary("rockbox");
                     Y2Marker.write(RockboxService.this,
                             "RockboxService:System.loadLibrary rockbox success"
-                            + " build=beta2-p14-boot-presentation-v5 versionCode=123");
+                            + " build=beta2-p14-boot-presentation-v6 versionCode=124");
                     putResult(RESULT_LIB_LOADED, bdata);
                     Y2Marker.write(RockboxService.this,
                             "RockboxService:RESULT_LIB_LOADED sent");
@@ -1239,7 +1239,7 @@ public class RockboxService extends Service
 
     public void reportNativeCoreReady() {
         Y2Marker.write(this,
-                "NativeCore:ready build=beta2-p14-boot-presentation-v5 versionCode=123");
+                "NativeCore:ready build=beta2-p14-boot-presentation-v6 versionCode=124");
     }
 
     private void copyViewersFolder(String sourceDir, String destDir) {
