@@ -61,6 +61,8 @@ public final class Y2BootState {
             "firmware_session_boot_wall_ms";
     private static final String KEY_ROCKBOX_USB_SESSION_READY =
             "rockbox_usb_session_ready";
+    private static final String KEY_ROCKBOX_ROOT_READY_BOOT_ID =
+            "rockbox_root_ready_boot_id";
     private static final long USB_STORAGE_GRACE_MS = 120000L;
     private static final long EXPECTED_EXIT_WINDOW_MS = 120000L;
     private static final long RAPID_FAILURE_WINDOW_MS = 30000L;
@@ -501,6 +503,7 @@ public final class Y2BootState {
                 .putBoolean(KEY_BOOT_SETTINGS_ACTIVE, false)
                 .putBoolean(KEY_BOOT_KEY_CAPTURE_ACTIVE, false)
                 .putBoolean(KEY_ROCKBOX_USB_SESSION_READY, false)
+                .putString(KEY_ROCKBOX_ROOT_READY_BOOT_ID, "")
                 .commit();
         Y2Marker.write(context, "BootState:beginFirmwareRouteSession"
                 + " route=" + route
@@ -527,6 +530,32 @@ public final class Y2BootState {
 
     public static boolean isCurrentFirmwareRoute(Context context, String route) {
         return normalizeSelected(route).equals(getCurrentFirmwareRoute(context));
+    }
+
+    public static void markRockboxRootReady(Context context, String reason) {
+        String bootId = readBootId();
+        if (bootId.length() == 0
+                || !isCurrentFirmwareRoute(context, BOOT_ROCKBOX)) {
+            Y2Marker.write(context,
+                    "BootState:ignoreRockboxRootReady reason=" + reason
+                    + " bootId=" + bootId
+                    + " route=" + getCurrentFirmwareRoute(context));
+            return;
+        }
+        prefs(context).edit()
+                .putString(KEY_ROCKBOX_ROOT_READY_BOOT_ID, bootId)
+                .commit();
+        Y2Marker.write(context,
+                "BootState:rockboxRootReady reason=" + reason
+                + " bootId=" + bootId);
+    }
+
+    public static boolean isRockboxRootReadyThisBoot(Context context) {
+        String bootId = readBootId();
+        return bootId.length() > 0
+                && bootId.equals(prefs(context).getString(
+                        KEY_ROCKBOX_ROOT_READY_BOOT_ID, ""))
+                && isCurrentFirmwareRoute(context, BOOT_ROCKBOX);
     }
 
     private static boolean isCurrentFirmwareSession(SharedPreferences p) {

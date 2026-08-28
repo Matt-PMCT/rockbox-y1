@@ -246,6 +246,12 @@ int main(void)
      * visible second after the native animation observes the title gate, even
      * when the signal arrives just after a poll. */
     sleep(2 * HZ + HZ / 4);
+    /* show_logo_boot() paints the complete backing framebuffer while the root
+     * list's first draw is viewport based. Clear only the backing store here:
+     * root_menu() immediately paints and posts the next visible frame, so no
+     * black intermediate frame is exposed and no title pixels can leak into
+     * the interactive root menu. */
+    lcd_clear_display();
 #endif
     /* no calls INIT_ATTR functions after this point anymore!
      * see definition of INIT_ATTR in config.h */

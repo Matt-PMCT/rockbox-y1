@@ -120,6 +120,12 @@ public class Y2FirmwareRouteReceiver extends BroadcastReceiver {
             return;
         }
 
+        if (!Y2BootState.isRockboxRootReadyThisBoot(context)) {
+            Y2Marker.write(context,
+                    "FirmwareRoute:screen-on ignored before Rockbox root ready");
+            return;
+        }
+
         Y2BootState.prepareRockboxLaunch(context, "screen-on-route-owner");
         if (!Y2RockboxLaunchAuthorization.arm(
                 context, "screen-on-route-owner")) {
@@ -133,6 +139,7 @@ public class Y2FirmwareRouteReceiver extends BroadcastReceiver {
                 | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         context.startActivity(activity);
         Y2Marker.write(context,
-                "FirmwareRoute:screen-on reasserted Rockbox task ownership");
+                "FirmwareRoute:screen-on reasserted existing Rockbox task ownership"
+                + " rootReadyThisBoot=true");
     }
 }

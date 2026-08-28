@@ -9,6 +9,7 @@ import android.content.pm.ResolveInfo;
 import android.graphics.Color;
 import android.os.Bundle;
 import android.os.Handler;
+import android.os.PowerManager;
 import android.os.SystemClock;
 import android.view.View;
 import android.view.Window;
@@ -56,7 +57,8 @@ public class Y2FirmwareHomeActivity extends Activity {
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         getWindow().setFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN,
                 WindowManager.LayoutParams.FLAG_FULLSCREEN);
-        if (!Y2BootState.BOOT_STOCK.equals(effectiveRoute)) {
+        if (!Y2BootState.BOOT_STOCK.equals(effectiveRoute)
+                && !Y2BootState.isRockboxRootReadyThisBoot(this)) {
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
                     | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON);
         }
@@ -79,6 +81,8 @@ public class Y2FirmwareHomeActivity extends Activity {
                 + " physicalRoute=" + physicalRoute
                 + " effectiveRoute=" + effectiveRoute);
         handler.removeCallbacks(routePoll);
+        if (holdForPostRootScreenLifecycle("onNewIntent"))
+            return;
         handler.post(routePoll);
     }
 
@@ -91,6 +95,8 @@ public class Y2FirmwareHomeActivity extends Activity {
                 + " physicalRoute=" + physicalRoute
                 + " effectiveRoute=" + effectiveRoute);
         handler.removeCallbacks(routePoll);
+        if (holdForPostRootScreenLifecycle("onResume"))
+            return;
         handler.post(routePoll);
     }
 
@@ -184,6 +190,28 @@ public class Y2FirmwareHomeActivity extends Activity {
                 || Y2BootState.BOOT_SETTINGS.equals(route);
     }
 
+    @SuppressWarnings("deprecation")
+    private boolean holdForPostRootScreenLifecycle(String reason) {
+        if (!Y2BootState.BOOT_ROCKBOX.equals(effectiveRoute)
+                || !Y2BootState.isRockboxRootReadyThisBoot(this))
+            return false;
+        boolean screenOn = false;
+        try {
+            PowerManager powerManager = (PowerManager)
+                    getSystemService(POWER_SERVICE);
+            screenOn = powerManager != null && powerManager.isScreenOn();
+        } catch (Throwable t) {
+            Y2Marker.write(this,
+                    "FirmwareHome:screen-state read failed reason=" + reason, t);
+        }
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON);
+        Y2Marker.write(this,
+                "FirmwareHome:post-root lifecycle hold reason=" + reason
+                + " screenOn=" + screenOn
+                + " owner=SCREEN_ON-receiver");
+        return true;
+    }
+
     /**
      * Android 4.4 otherwise remembers Stock SplashActivity as HOME and can
      * restore it after sleep or task loss. This system app owns the preferred
@@ -241,6 +269,8 @@ public class Y2FirmwareHomeActivity extends Activity {
     }
 
     private void dispatchSelectedRoute() {
+        if (holdForPostRootScreenLifecycle("dispatchSelectedRoute"))
+            return;
         String route = effectiveRoute;
         if (!currentBootRouteAuthenticated) {
             Y2Marker.write(this, "FirmwareHome:hold unauthenticated current-boot route"

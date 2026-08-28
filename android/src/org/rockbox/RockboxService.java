@@ -276,7 +276,7 @@ public class RockboxService extends Service
                     System.loadLibrary("rockbox");
                     Y2Marker.write(RockboxService.this,
                             "RockboxService:System.loadLibrary rockbox success"
-                            + " build=beta2-p14-boot-presentation-v4 versionCode=122");
+                            + " build=beta2-p14-boot-presentation-v5 versionCode=123");
                     putResult(RESULT_LIB_LOADED, bdata);
                     Y2Marker.write(RockboxService.this,
                             "RockboxService:RESULT_LIB_LOADED sent");
@@ -1039,6 +1039,7 @@ public class RockboxService extends Service
     public synchronized void notifyRockboxRootReady()
     {
         try {
+            Y2BootState.markRockboxRootReady(this, "native-root-drawn");
             boolean releaseReadyPublished = publishBootAnimationRootReady();
             boolean hapticEmitted = false;
             if (!bootRootHapticPublished) {
@@ -1238,7 +1239,7 @@ public class RockboxService extends Service
 
     public void reportNativeCoreReady() {
         Y2Marker.write(this,
-                "NativeCore:ready build=beta2-p14-boot-presentation-v4 versionCode=122");
+                "NativeCore:ready build=beta2-p14-boot-presentation-v5 versionCode=123");
     }
 
     private void copyViewersFolder(String sourceDir, String destDir) {
