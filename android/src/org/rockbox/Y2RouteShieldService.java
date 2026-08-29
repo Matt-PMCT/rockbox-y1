@@ -918,7 +918,6 @@ public class Y2RouteShieldService extends Service {
         handler.post(coordinator);
     }
 
-    @SuppressWarnings("deprecation")
     private void acquireBootPresentationWakeLock(String route) {
         if (bootPresentationWakeLock != null
                 && bootPresentationWakeLock.isHeld())
@@ -929,8 +928,7 @@ public class Y2RouteShieldService extends Service {
             if (powerManager == null)
                 throw new IllegalStateException("PowerManager unavailable");
             bootPresentationWakeLock = powerManager.newWakeLock(
-                    PowerManager.SCREEN_BRIGHT_WAKE_LOCK
-                            | PowerManager.ACQUIRE_CAUSES_WAKEUP,
+                    PowerManager.PARTIAL_WAKE_LOCK,
                     "Y2:boot-presentation");
             bootPresentationWakeLock.setReferenceCounted(false);
             bootPresentationWakeLock.acquire(BOOT_WAKE_LOCK_TIMEOUT_MS);
@@ -938,6 +936,7 @@ public class Y2RouteShieldService extends Service {
                     "Y2RouteShieldService:boot presentation wake lock acquired"
                     + " route=" + route
                     + " timeoutMs=" + BOOT_WAKE_LOCK_TIMEOUT_MS
+                    + " brightnessOwner=native-animation"
                     + " brightnessOverride=none");
         } catch (Throwable t) {
             bootPresentationWakeLock = null;

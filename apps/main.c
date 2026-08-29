@@ -242,9 +242,10 @@ int main(void)
      * before root_menu() creates the first interactive frame. */
     show_logo_boot();
     android_rockbox_title_ready();
-    /* The title-ready provider is queried immediately after authenticated
-     * dispatch. Keep the complete Rockbox title visible for approximately one
-     * second after the native animation releases it. */
+    /* The title-ready provider is queried by an Android-runtime-authenticated
+     * guard immediately after dispatch. Keep the complete Rockbox title posted
+     * for slightly more than one polling interval, so it remains visible for
+     * approximately one second after the native animation releases it. */
     sleep(HZ + HZ / 4);
     /* show_logo_boot() paints the complete backing framebuffer while the root
      * list's first draw is viewport based. Clear only the backing store here:
