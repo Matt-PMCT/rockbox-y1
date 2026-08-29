@@ -242,11 +242,13 @@ int main(void)
      * before root_menu() creates the first interactive frame. */
     show_logo_boot();
     android_rockbox_title_ready();
-    /* The title-ready provider is queried by an Android-runtime-authenticated
-     * guard immediately after dispatch. Keep the complete Rockbox title posted
-     * for slightly more than one polling interval, so it remains visible for
-     * approximately one second after the native animation releases it. */
-    sleep(HZ + HZ / 4);
+    /* The authenticated Android 4.4 guard checks readiness on one-second
+     * boundaries. Physical V7 evidence measured 1.235 seconds from title
+     * publication to animation release, leaving only 85 ms before root. Hold
+     * the already-posted title for 2.5 seconds total: this preserves more than
+     * one complete visible second after that measured release while keeping
+     * the proven cold-root path below the 30-second acceptance limit. */
+    sleep(2 * HZ + HZ / 2);
     /* show_logo_boot() paints the complete backing framebuffer while the root
      * list's first draw is viewport based. Clear only the backing store here:
      * root_menu() immediately paints and posts the next visible frame, so no
