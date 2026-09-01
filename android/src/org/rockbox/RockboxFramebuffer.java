@@ -77,6 +77,11 @@ public class RockboxFramebuffer extends SurfaceView
                     "Dispatching center long-press to Rockbox");
             Y2Marker.write(markerContext,
                     "RockboxButton:center-long-press dispatched");
+            /* The WPS context mapping requires the repeat to follow a real
+             * BUTTON_DPAD_CENTER press.  The initial Android key-down is held
+             * back so a wake-only press cannot leak into Rockbox, therefore
+             * synthesize the complete native hold sequence here. */
+            buttonHandler(CENTER_KEYCODE, true);
             buttonHandlerRepeat(CENTER_KEYCODE);
         }
     };
@@ -264,6 +269,11 @@ public class RockboxFramebuffer extends SurfaceView
             longPressHandler.postDelayed(centerLongPressRunnable, LONG_PRESS_DURATION_MS);
             return true;
         }
+        else if (keyCode == CENTER_KEYCODE) {
+            /* The one-second timer above is the sole Centre-hold trigger.
+             * Ignore Android's device-dependent repeat cadence. */
+            return true;
+        }
         /* Handle repeat events */
         else {
             if (event.getRepeatCount() > 0)
@@ -305,8 +315,10 @@ public class RockboxFramebuffer extends SurfaceView
             if (centerLongPressDetected) {
                 centerLongPressDetected = false;
                 Log.d("RockboxButton",
-                        "Center long-press release consumed");
-                return true;
+                        "Dispatching center long-press release to Rockbox");
+                Y2Marker.write(markerContext,
+                        "RockboxButton:center-long-press released");
+                return buttonHandler(keyCode, false);
             } 
             else {
                 if (!screenWasOff){
