@@ -5164,14 +5164,32 @@ void do_tagcache_build(const char *path[])
     }
 
     struct search_roots_ll * this;
+    int roots_scanned = 0;
     /* check_dir might add new roots */
     for(this = &roots_ll[0]; this; this = this->next)
     {
         logf("Search root %s", this->path);
         strmemccpy(curpath, this->path, sizeof(curpath));
-        ret = ret && check_dir(this->path, true);
+        if (check_dir(this->path, true))
+            roots_scanned++;
+        else if (check_event_queue())
+        {
+            /* stop request (user, USB, shutdown): abort the whole build */
+            ret = false;
+            break;
+        }
+        else
+        {
+            /* root missing or unreadable (e.g. no microSD card inserted):
+             * skip it and keep scanning the other roots */
+            logf("Search root %s skipped", this->path);
+        }
     }
     free_search_roots(&roots_ll[0]);
+
+    /* nothing could be scanned at all: abort as before */
+    if (roots_scanned == 0)
+        ret = false;
 
     /* Write the header. */
     header.magic = TAGCACHE_MAGIC;
