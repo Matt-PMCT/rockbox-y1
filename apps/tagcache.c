@@ -5136,6 +5136,7 @@ void do_tagcache_build(const char *path[])
                 {
                     make_volume_root(v, volnamebuf[v]);
                     roots_ll[j].path = volnamebuf[v];
+                    roots_ll[j].next = NULL;
                     if (j > 0)
                         roots_ll[j-1].next = &roots_ll[j];
                     j++;
@@ -5157,6 +5158,7 @@ void do_tagcache_build(const char *path[])
             continue;
 
         roots_ll[j].path = path[i];
+        roots_ll[j].next = NULL; /* don't follow links left by a previous build */
         roots_ll[j-1].next = &roots_ll[j];
         j++;
     }
