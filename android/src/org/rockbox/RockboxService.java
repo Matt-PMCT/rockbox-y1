@@ -496,7 +496,10 @@ public class RockboxService extends Service
             strm.write("root menu order: shortcuts,database,wps,files,settings,playlists,system_menu\n");
             strm.write("start in screen: root\n");
             strm.write("default browser: database\n");
-            strm.write("database scan paths: /storage/sdcard1/Music:/storage/sdcard0/Music:/sdcard/Music:/sdcard\n");
+            /* Roots must not overlap or alias each other: tagcache adds a file
+             * once per root that reaches it. A missing microSD root is skipped
+             * by the scan. */
+            strm.write("database scan paths: /storage/sdcard1/Music:/storage/sdcard0\n");
             strm.write("tagcache_autoupdate: off\n");
             strm.write("max files in playlist: 32000\n");
             strm.write("max files in dir: 10000\n");
